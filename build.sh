@@ -9,6 +9,7 @@ OS_NAME="$(uname -s)"
 FORCE_CMAKE=0
 DO_PACKAGE=0
 BUILD_BENCHMARKS=0
+BUILD_DEMOS=0
 
 # Version used by the "package" target. Empty: use the default of each package.
 GLYPHT_VERSION=${GLYPHT_VERSION:-}
@@ -215,11 +216,24 @@ function build_glypht() {
     fi
   fi
 
-  # Configure if the build tree has not been generated yet, if the renderer or
-  # the benchmarks option changed, or if CMakeLists.txt is newer than the
-  # generated Makefile.
+  # And the demo programs (src/demo).
+  local demos
+  demos="$([ "${BUILD_DEMOS}" = "1" ] && echo ON || echo OFF)"
+  cmake_args+=(-DBUILD_DEMOS="${demos}")
+  local demos_changed=0
+  if [ -f "${BUILD_DIR}/CMakeCache.txt" ]; then
+    local cached_demos
+    cached_demos=$(sed -n 's/^BUILD_DEMOS:BOOL=//p' "${BUILD_DIR}/CMakeCache.txt")
+    if [ "${cached_demos:-OFF}" != "${demos}" ]; then
+      demos_changed=1
+    fi
+  fi
+
+  # Configure if the build tree has not been generated yet, if the renderer, the
+  # benchmarks or the demos option changed, or if CMakeLists.txt is newer than
+  # the generated Makefile.
   if [ "${FORCE_CMAKE}" = "1" ] || [ "${renderer_changed}" = "1" ] ||
-    [ "${benchmarks_changed}" = "1" ] ||
+    [ "${benchmarks_changed}" = "1" ] || [ "${demos_changed}" = "1" ] ||
     [ ! -f "${BUILD_DIR}/CMakeCache.txt" ] ||
     [ "${ROOT_DIR}/CMakeLists.txt" -nt "${BUILD_DIR}/Makefile" ]; then
     INFO "Configuring wxTerminalEmulator"
@@ -237,6 +251,17 @@ function build_glypht() {
     INFO "${BUILD_DIR}/benchmark/tsm_bench -n 30 <file>"
     INFO "perf record -g ${BUILD_DIR}/benchmark/tsm_bench -n 30 <file>"
     INFO "perf report --no-children"
+    INFO ""
+  fi
+  if [ "${BUILD_DEMOS}" = "1" ]; then
+    INFO ""
+    INFO "To try the tab groups of GlyphBook:"
+    INFO "==================================="
+    if [[ "${OS_NAME}" == *MINGW* ]]; then
+      INFO "${BUILD_DIR}/install/bin/glyphbook_demo.exe"
+    else
+      INFO "${BUILD_DIR}/glyphbook_demo"
+    fi
     INFO ""
   fi
   cd "${ROOT_DIR}"
@@ -397,12 +422,13 @@ function distclean() {
 }
 
 function usage() {
-  echo "Usage: $(basename "$0") [--cmake] [--opengl] [--benchmark] [target]"
+  echo "Usage: $(basename "$0") [--cmake] [--opengl] [--benchmark] [--demo] [target]"
   echo ""
   echo "Options:"
   echo "  --cmake     Force the cmake configure stage"
   echo "  --opengl    Use the OpenGL renderer (Linux and FreeBSD only; the same as USE_OPENGL=1)"
   echo "  --benchmark Also build the benchmarks (benchmark/), into ${BUILD_DIR}/benchmark"
+  echo "  --demo      Also build glyphbook_demo (src/demo), a window to try the tab groups"
   echo ""
   echo "Targets:"
   echo "  (none)      Build GlyphT (default)"
@@ -460,6 +486,10 @@ while [ $# -gt 0 ]; do
     ;;
   --benchmark)
     BUILD_BENCHMARKS=1
+    shift
+    ;;
+  --demo)
+    BUILD_DEMOS=1
     shift
     ;;
   *)

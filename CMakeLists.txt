@@ -521,6 +521,39 @@ if(BUILD_GLYPHT)
   endif()
 endif()
 
+# A window to try the tab groups of GlyphBook by hand (src/demo): cmake
+# -DBUILD_DEMOS=ON. It is not part of a normal build.
+option(BUILD_DEMOS "Build the demo programs (src/demo)" OFF)
+if(BUILD_DEMOS)
+  if(MINGW)
+    # The resource file has the manifest (visual styles, per monitor DPI) and
+    # the icon, like the one of glypht.
+    add_executable(
+      glyphbook_demo WIN32 ${CMAKE_CURRENT_LIST_DIR}/src/demo/glyphbook_demo.cpp
+      ${CMAKE_CURRENT_LIST_DIR}/src/demo/glyphbook_demo.rc)
+  else()
+    add_executable(glyphbook_demo
+                   ${CMAKE_CURRENT_LIST_DIR}/src/demo/glyphbook_demo.cpp)
+  endif()
+  target_link_libraries(glyphbook_demo PRIVATE wxterminal_lib)
+  if(WIN32)
+    # Next to glypht, which has the wxWidgets DLLs there.
+    set_target_properties(
+      glyphbook_demo
+      PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/install/bin"
+                 RUNTIME_OUTPUT_DIRECTORY_RELEASE
+                 "${CMAKE_BINARY_DIR}/install/bin"
+                 RUNTIME_OUTPUT_DIRECTORY_DEBUG
+                 "${CMAKE_BINARY_DIR}/install/bin")
+    target_link_libraries(glyphbook_demo PRIVATE shell32 ole32 user32)
+    if(USE_OPENGL)
+      target_link_libraries(glyphbook_demo PRIVATE opengl32)
+    endif()
+  elseif(NOT APPLE)
+    target_link_libraries(glyphbook_demo PRIVATE util)
+  endif()
+endif()
+
 # Unit tests of parts that need no window: cmake -DBUILD_TESTS=ON, then ctest.
 # wxWidgets is found at the top of this file, whatever BUILD_GLYPHT is.
 option(BUILD_TESTS "Build the unit tests" OFF)
