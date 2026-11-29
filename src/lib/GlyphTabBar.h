@@ -131,10 +131,14 @@ public:
   // Groups
   // ------
   //
-  // A group is a header (a chip with a name and a colour) and the tabs after
-  // it. The tabs of a group are always next to each other. A group without tabs
-  // is removed. A collapsed group shows only its header. A group with the
-  // selected tab is never collapsed: it is opened when it gets the selection.
+  // A group has a name, a colour and tabs that are always next to each other.
+  // A group without tabs is removed. An open group takes no room of its own:
+  // its tabs that are not current have a tint of its colour (the name is in
+  // the tooltip of the tabs). The tab under the mouse has a button (a minus)
+  // that collapses the group. A collapsed group shows only
+  // its header, a chip with the name and the colour, and a click on it opens the
+  // group. A group with the selected tab is never collapsed, and its tabs have
+  // no button: it is opened when it gets the selection.
 
   // Make a group with the tab @p index in it. Returns the id of the group.
   int AddTabToNewGroup(size_t index, const wxString &name,
@@ -168,9 +172,9 @@ public:
   // True if the selected tab is in the group.
   bool IsSelectedInGroup(int group) const;
 
-  // Show or hide the headers of the groups. Hidden headers: the groups stay as
-  // they are (a tab keeps its group, a collapsed group keeps its state), but
-  // the bar shows only the tabs, all of them, with no group lines.
+  // Show or hide the groups. Hidden groups: the groups stay as they are (a tab
+  // keeps its group, a collapsed group keeps its state), but the bar shows only
+  // the tabs, all of them, with no headers and tints.
   void SetGroupsShown(bool shown);
   bool AreGroupsShown() const { return m_groupsShown; }
 
@@ -188,8 +192,10 @@ private:
     int id{kNoGroup};
     GlyphGroupInfo info;
     // Where its header and its tabs are along the bar, after the last layout.
+    // Not valid unless `placed` is set (a group can have nothing to show).
     int spanStart{0};
     int spanEnd{0};
+    bool placed{false};
   };
   // What the bar shows, in order: a header of a group or a tab that is not
   // hidden. Set by LayoutTabs().
@@ -249,6 +255,8 @@ private:
   int TabIndexAt(const wxPoint &pt) const;
   // True if @p pt is on the close button of the tab (as it was painted).
   bool IsOnCloseButton(const Tab &tab, const wxPoint &pt) const;
+  // True if @p pt is on the button of the tab that collapses its group.
+  bool IsOnCollapseButton(const Tab &tab, const wxPoint &pt) const;
   // True if @p pt is on the edge that resizes the bar.
   bool IsOnResizeEdge(const wxPoint &pt) const;
   // Update the tab under the mouse. Returns true if something changed.
@@ -299,6 +307,9 @@ private:
   wxWindow *m_hover{nullptr};
   wxWindow *m_closeHover{nullptr};
   wxWindow *m_closePressed{nullptr};
+  // The same for the button that collapses the group of a tab.
+  wxWindow *m_collapseHover{nullptr};
+  wxWindow *m_collapsePressed{nullptr};
   // The group whose header is under the mouse, and the one pressed.
   int m_hoverGroup{kNoGroup};
   int m_groupPressed{kNoGroup};

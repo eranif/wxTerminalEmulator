@@ -144,7 +144,8 @@ public:
   // ----------
 
   // Paint the tabs with the colours of @p theme. @p outline is the outline of
-  // the current tab (the default is the magenta of the theme). @p barColour is
+  // the current tab (the default is the colour of the tab itself: no outline).
+  // @p barColour is
   // the colour behind the tabs. By default it is the system button face
   // (wxSYS_COLOUR_BTNFACE) in both styles. The current tab and the hovered tab
   // use the theme colours in both styles. Call it again after a theme change.

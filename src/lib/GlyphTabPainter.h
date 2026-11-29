@@ -24,6 +24,10 @@ struct GlyphTabButton {
   // True for the close button, which the painter draws itself. Another button
   // is drawn with @p bitmap.
   bool close{false};
+  // True for the button that collapses the group of the tab, which the painter
+  // draws itself too (a minus). It is drawn only while the mouse is on the tab,
+  // and it takes no room: it is drawn over the end of the label.
+  bool collapse{false};
   // A mask of kHover and kPressed. A pressed button is also hovered.
   int state{0};
   wxBitmapBundle bitmap;
@@ -68,6 +72,11 @@ struct GlyphTabInfo {
   // is a little lighter or darker. std::nullopt (the default) uses the colours
   // of the painter.
   std::optional<GlyphColourPair> colours;
+  // The colour of the group of the tab (see GlyphTabPainter::GetGroupColour()),
+  // not valid for a tab that is in no group. A tab that is not current gets a
+  // faint tint of it, so the tabs of a group are easy to tell without a header.
+  // The current tab is drawn as usual. Own colours (above) win over it.
+  wxColour groupColour;
   // The buttons at the end of the tab, usually the close button.
   std::vector<GlyphTabButton> buttons;
   // Where the tab was drawn.
@@ -78,7 +87,9 @@ struct GlyphTabInfo {
  * @brief What GlyphTabPainter needs to draw and measure the header of a group
  *        of tabs.
  *
- * The header looks like a tab with the colour of the group.
+ * The header is a small pill with the colour of the group. The bar shows it only
+ * for a collapsed group: a group that is open has no header, only a tint of its
+ * colour on its tabs.
  */
 struct GlyphGroupInfo {
   wxString name;
@@ -87,13 +98,15 @@ struct GlyphGroupInfo {
   // An icon before the name; it is not drawn if it is not valid.
   wxBitmapBundle bitmap;
   bool collapsed{false};
-  // The group cannot be collapsed (it has the current tab): the arrow is dimmed
+  // The group cannot be collapsed (it has the current tab): the plus is dimmed
   // and the header does not react to the mouse.
   bool locked{false};
   // The header is under the mouse.
   bool hover{false};
-  // Where the header was drawn.
+  // The row of the header, and where the pill was drawn in it. Only the pill
+  // reacts to the mouse (see GlyphTabBar::GroupAt()).
   wxRect rect;
+  wxRect chip;
 };
 
 /**
@@ -146,7 +159,8 @@ public:
   const wxColour &GetActiveColour() const { return m_fgActive; }
   const wxColour &GetDimmedColour() const { return m_fgDimmed; }
   // The outline of the current tab: all around a pill, and on the outer sides
-  // of a Browser tab. The default is the magenta of the theme.
+  // of a Browser tab. The default (an invalid colour) is the colour of the tab
+  // itself: no outline is seen.
   void SetOutlineColour(const wxColour &colour) { m_outline = colour; }
   // The colour behind the tabs. The hover colour is derived from it; the
   // current tab stays the terminal background.
@@ -200,13 +214,6 @@ public:
   // the group, in the place of a tab. Sets group.rect.
   void DrawGroupHeader(wxDC &dc, wxWindow *wnd, GlyphGroupInfo &group,
                        const wxRect &rect, wxDirection inner);
-  // The line of the colour of a group (see GetGroupColour()) along the side of
-  // the bar that is next to the pages. A light colour is drawn as dark as the
-  // bottom of the header. The line is over the header and the tabs of the
-  // group. Draw it after the tabs, or what a tab draws (for example the hover)
-  // covers it. @p span is the part of the bar they take.
-  void DrawGroupLine(wxDC &dc, wxWindow *wnd, const wxRect &span,
-                     const wxColour &colour, wxDirection inner);
   // The size of the header of a group in a horizontal bar.
   wxSize GetGroupHeaderSize(wxWindow *wnd, const GlyphGroupInfo &group);
   // The height of the header of a group in a vertical bar.
@@ -232,6 +239,11 @@ private:
   // end of the room of the label), or the end of @p shape without buttons.
   int DrawButtons(wxDC &dc, wxWindow *wnd, GlyphTabInfo &tab,
                   const wxRect &shape);
+  // The button that collapses the group of the tab, if it has one. It takes no
+  // room (it is not in GetButtonsWidth()): it is drawn after the label, over
+  // its end, and only on the tab under the mouse.
+  void DrawCollapseButton(wxDC &dc, wxWindow *wnd, GlyphTabInfo &tab,
+                          const wxRect &shape);
   // The size of a button, and the width of all the buttons of @p tab (0
   // without buttons).
   wxSize ButtonSize(wxWindow *wnd, const GlyphTabButton &button) const;
@@ -241,10 +253,10 @@ private:
   // The width of a line (a pen, an outline, a strip): @p dips with
   // GlyphFromDIP(), and at least @p least pixels, so it is never 0.
   static int LineWidth(const wxWindow *wnd, int dips = 1, int least = 1);
-  // The size of the arrow on the header of a group, for a chip that is
+  // The size of the plus on the header of a group, for a chip that is
   // @p chipHeight high.
   int IndicatorSize(wxWindow *wnd, int chipHeight) const;
-  // The arrow as a bitmap of @p size pixels, drawn from an SVG that is made
+  // The plus (or the minus) as a bitmap of @p size pixels, drawn from an SVG that is made
   // in memory. It is empty without SVG support.
   wxBitmap GetIndicatorBitmap(bool collapsed, const wxColour &colour, int size);
   // The space above and below the label, in pixels.
@@ -256,6 +268,9 @@ private:
     wxColour dimmed; // The close button of a tab that is not under the mouse.
   };
   TabColours ColoursOf(const GlyphTabInfo &tab) const;
+  // The colour of the outline of the current tab @p tab, which is filled with
+  // @p fill.
+  wxColour OutlineOf(const GlyphTabInfo &tab, const wxColour &fill) const;
   // The size of the icon, the label and the buttons, without the padding.
   wxSize GetContentSize(wxWindow *wnd, const GlyphTabInfo &tab) const;
 
@@ -270,11 +285,11 @@ private:
   wxColour m_bgTerminal; // The terminal background, for the current tab.
   // The text colour of the theme, for the derived colours.
   wxColour m_fgTheme;
-  wxColour m_outline;  // Around the current pill.
+  wxColour m_outline;  // Around the current tab; invalid: its own colour.
   wxColour m_fgActive; // Text of the current tab.
   wxColour m_fgNormal; // Text of the other tabs.
   wxColour m_fgDimmed; // Buttons of the other tabs.
   wxColour m_fgHover;  // Text of a tab under the mouse.
-  // The arrows that were made: by collapsed, colour and size.
+  // The signs that were made: by collapsed, colour and size.
   std::map<std::tuple<bool, unsigned long, int>, wxBitmap> m_indicatorCache;
 };

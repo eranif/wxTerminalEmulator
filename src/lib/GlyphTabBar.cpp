@@ -230,13 +230,34 @@ int GlyphTabBar::Find(const wxWindow *window) const {
 
 void GlyphTabBar::UpdateButtons() {
   for (size_t i = 0; i < m_tabs.size(); ++i) {
+    const Tab &tab = m_tabs[i];
     GlyphTabInfo &info = m_tabs[i].info;
     info.active = static_cast<int>(i) == m_selection;
-    info.buttons.clear();
+
+    // The button that collapses the group: on the tabs of an open group that
+    // can be collapsed (it has not got the current tab). It is before the close
+    // button.
+    const Group *group = m_groupsShown ? FindGroup(tab.group) : nullptr;
+    std::vector<GlyphTabButton> wanted;
+    if (group && !group->info.collapsed && !IsSelectedInGroup(group->id)) {
+      GlyphTabButton collapse;
+      collapse.collapse = true;
+      wanted.push_back(collapse);
+    }
     if (m_closeOnAll || (m_closeOnActive && info.active)) {
       GlyphTabButton close;
       close.close = true;
-      info.buttons.push_back(close);
+      wanted.push_back(close);
+    }
+    // The buttons that are right stay, with the place they were drawn at.
+    const bool same =
+        wanted.size() == info.buttons.size() &&
+        std::equal(wanted.begin(), wanted.end(), info.buttons.begin(),
+                   [](const GlyphTabButton &a, const GlyphTabButton &b) {
+                     return a.close == b.close && a.collapse == b.collapse;
+                   });
+    if (!same) {
+      info.buttons = std::move(wanted);
     }
   }
 }
@@ -274,8 +295,8 @@ void GlyphTabBar::Remove(size_t index) {
   wxWindow *const window = m_tabs[index].window;
   // The tabs change, so the place of a drop that is shown is not valid.
   m_dropIndex = -1;
-  for (wxWindow **state :
-       {&m_hover, &m_closeHover, &m_closePressed, &m_dragged}) {
+  for (wxWindow **state : {&m_hover, &m_closeHover, &m_closePressed,
+                           &m_collapseHover, &m_collapsePressed, &m_dragged}) {
     if (*state == window) {
       *state = nullptr;
     }
@@ -556,11 +577,11 @@ bool GlyphTabBar::IsTabVisible(size_t index) const {
 }
 
 int GlyphTabBar::GroupAt(const wxPoint &pt) const {
-  if (!m_listRect.IsEmpty() && pt.x >= m_tabsRoom) {
+  if (!m_groupsShown || (!m_listRect.IsEmpty() && pt.x >= m_tabsRoom)) {
     return kNoGroup;
   }
   for (const auto &group : m_groups) {
-    if (group.info.rect.Contains(pt)) {
+    if (group.info.chip.Contains(pt)) {
       return group.id;
     }
   }
@@ -659,6 +680,9 @@ void GlyphTabBar::LayoutTabs() {
       group->info.collapsed = false;
     }
   }
+  // The groups can have changed: so can the tabs that have the button of the
+  // group.
+  UpdateButtons();
   if (!m_painter) {
     return;
   }
@@ -668,7 +692,9 @@ void GlyphTabBar::LayoutTabs() {
   m_items.clear();
   for (auto &group : m_groups) {
     group.info.rect = wxRect();
+    group.info.chip = wxRect();
     group.spanStart = group.spanEnd = 0;
+    group.placed = false;
   }
   // A tab that is not placed below is hidden: it has an empty rectangle.
   for (auto &tab : m_tabs) {
@@ -685,7 +711,10 @@ void GlyphTabBar::LayoutTabs() {
     const Tab &tab = m_tabs[i];
     if (tab.group != previousGroup) {
       previousGroup = tab.group;
-      if (const Group *group = m_groupsShown ? FindGroup(tab.group) : nullptr) {
+      // Only a collapsed group has a header: it is what opens the group again.
+      // The tabs of an open group show it with their tint.
+      if (const Group *group = m_groupsShown ? FindGroup(tab.group) : nullptr;
+          group && group->info.collapsed) {
         Item header;
         header.header = true;
         header.index = group->id;
@@ -754,14 +783,16 @@ void GlyphTabBar::LayoutTabs() {
     if (item.header) {
       Group *group = FindGroup(item.index);
       group->info.rect = item.rect;
+      group->placed = true;
       group->spanStart = position;
       group->spanEnd = position + sizes[k];
     } else {
       Tab &tab = m_tabs[static_cast<size_t>(item.index)];
       tab.info.rect = item.rect;
       if (Group *group = FindGroup(tab.group)) {
-        if (!m_groupsShown && group->spanEnd == 0) {
+        if (!group->placed) {
           // No header: the group starts at its first tab.
+          group->placed = true;
           group->spanStart = position;
         }
         group->spanEnd = position + sizes[k];
@@ -831,7 +862,7 @@ void GlyphTabBar::OnPaint(wxPaintEvent &WXUNUSED(event)) {
   const wxDirection inner = GetInnerSide();
   m_painter->DrawBarBackground(dc, this, client, inner);
 
-  // The tabs, the headers and the lines end where the list button starts. The
+  // The tabs and the headers end where the list button starts. The
   // button can not cover them: a transparent bar paints no background there.
   std::optional<wxDCClipper> tabsClip;
   if (!m_listRect.IsEmpty()) {
@@ -842,11 +873,19 @@ void GlyphTabBar::OnPaint(wxPaintEvent &WXUNUSED(event)) {
   for (auto &tab : m_tabs) {
     GlyphTabInfo &info = tab.info;
     info.hover = tab.window == m_hover;
+    // The tint of the group; the painter is made again when the theme changes,
+    // so it is not kept.
+    const Group *group = m_groupsShown ? FindGroup(tab.group) : nullptr;
+    info.groupColour =
+        group ? m_painter->GetGroupColour(group->info.colour) : wxColour();
     for (auto &button : info.buttons) {
       button.state = 0;
-      if (tab.window == m_closeHover) {
+      wxWindow *const hovered = button.collapse ? m_collapseHover : m_closeHover;
+      wxWindow *const pressed =
+          button.collapse ? m_collapsePressed : m_closePressed;
+      if (tab.window == hovered) {
         button.state |= GlyphTabButton::kHover;
-        if (tab.window == m_closePressed) {
+        if (tab.window == pressed) {
           button.state |= GlyphTabButton::kPressed;
         }
       }
@@ -870,22 +909,6 @@ void GlyphTabBar::OnPaint(wxPaintEvent &WXUNUSED(event)) {
     const wxRect rect = group.info.rect;
     if (rect.Intersects(client)) {
       m_painter->DrawGroupHeader(dc, this, group.info, rect, inner);
-    }
-  }
-
-  // The line of each group is along its header and its tabs. It is drawn after
-  // them, or the hover and the current tab would cover it.
-  for (const auto &group : m_groups) {
-    if (group.info.rect.IsEmpty()) {
-      continue;
-    }
-    const wxRect span =
-        IsVertical() ? wxRect(0, group.spanStart, client.width,
-                              group.spanEnd - group.spanStart)
-                     : wxRect(group.spanStart, 0,
-                              group.spanEnd - group.spanStart, client.height);
-    if (span.Intersects(client)) {
-      m_painter->DrawGroupLine(dc, this, span, group.info.colour, inner);
     }
   }
 
@@ -941,6 +964,13 @@ bool GlyphTabBar::IsOnCloseButton(const Tab &tab, const wxPoint &pt) const {
                      });
 }
 
+bool GlyphTabBar::IsOnCollapseButton(const Tab &tab, const wxPoint &pt) const {
+  return std::any_of(tab.info.buttons.begin(), tab.info.buttons.end(),
+                     [&pt](const GlyphTabButton &button) {
+                       return button.collapse && button.rect.Contains(pt);
+                     });
+}
+
 bool GlyphTabBar::IsOnResizeEdge(const wxPoint &pt) const {
   if (!IsVertical()) {
     return false;
@@ -953,6 +983,7 @@ bool GlyphTabBar::IsOnResizeEdge(const wxPoint &pt) const {
 bool GlyphTabBar::UpdateHover(const wxPoint &pt) {
   wxWindow *hover = nullptr;
   wxWindow *closeHover = nullptr;
+  wxWindow *collapseHover = nullptr;
   const bool inside = GetClientRect().Contains(pt);
   const int index = inside ? TabIndexAt(pt) : wxNOT_FOUND;
   if (index != wxNOT_FOUND) {
@@ -960,19 +991,37 @@ bool GlyphTabBar::UpdateHover(const wxPoint &pt) {
     if (IsOnCloseButton(m_tabs[index], pt)) {
       closeHover = hover;
     }
+    if (IsOnCollapseButton(m_tabs[index], pt)) {
+      collapseHover = hover;
+    }
   }
   const int hoverGroup = inside ? GroupAt(pt) : kNoGroup;
   const bool listHover = inside && m_listRect.Contains(pt);
   if (hover == m_hover && closeHover == m_closeHover &&
-      hoverGroup == m_hoverGroup && listHover == m_listHover) {
+      collapseHover == m_collapseHover && hoverGroup == m_hoverGroup &&
+      listHover == m_listHover) {
     return false;
   }
-  if (hover != m_hover || hoverGroup != m_hoverGroup) {
+  if (hover != m_hover || hoverGroup != m_hoverGroup ||
+      collapseHover != m_collapseHover) {
     // The tooltip of the page, or the whole label, for a label that does not
     // fit; the name of a group.
     if (index != wxNOT_FOUND) {
       const GlyphTabInfo &info = m_tabs[index].info;
-      SetToolTip(info.tooltip.empty() ? info.caption : info.tooltip);
+      wxString tip = info.tooltip.empty() ? info.caption : info.tooltip;
+      // A tab of a group has no header with the name: it is in the tooltip.
+      const Group *tabGroup = m_groupsShown ? FindGroup(m_tabs[index].group)
+                                            : nullptr;
+      if (tabGroup && !tabGroup->info.name.empty()) {
+        tip = tabGroup->info.name + wxS(": ") + tip;
+      }
+      if (collapseHover) {
+        tip = tabGroup && !tabGroup->info.name.empty()
+                  ? wxString::Format(wxS("Collapse the group '%s'"),
+                                     tabGroup->info.name)
+                  : wxString(wxS("Collapse the group"));
+      }
+      SetToolTip(tip);
     } else if (const Group *group = FindGroup(hoverGroup);
                group && !group->info.name.empty()) {
       SetToolTip(group->info.name);
@@ -982,6 +1031,7 @@ bool GlyphTabBar::UpdateHover(const wxPoint &pt) {
   }
   m_hover = hover;
   m_closeHover = closeHover;
+  m_collapseHover = collapseHover;
   m_hoverGroup = hoverGroup;
   m_listHover = listHover;
   return true;
@@ -1024,8 +1074,25 @@ void GlyphTabBar::OnMotion(wxMouseEvent &event) {
     }
     return;
   }
+  if (m_collapsePressed) {
+    // The same for the button that collapses the group.
+    const int index = TabIndexAt(pt);
+    wxWindow *collapseHover = index != wxNOT_FOUND &&
+                                      m_tabs[index].window == m_collapsePressed &&
+                                      IsOnCollapseButton(m_tabs[index], pt)
+                                  ? m_collapsePressed
+                                  : nullptr;
+    if (collapseHover != m_collapseHover) {
+      m_collapseHover = collapseHover;
+      Refresh();
+    }
+    return;
+  }
 
-  SetCursor(IsOnResizeEdge(pt) ? wxCursor(wxCURSOR_SIZEWE) : wxNullCursor);
+  // The hand is on what a click opens: the header of a collapsed group.
+  SetCursor(IsOnResizeEdge(pt)        ? wxCursor(wxCURSOR_SIZEWE)
+            : GroupAt(pt) != kNoGroup ? wxCursor(wxCURSOR_HAND)
+                                      : wxNullCursor);
   if (UpdateHover(pt)) {
     Refresh();
   }
@@ -1077,6 +1144,13 @@ void GlyphTabBar::OnLeftDown(wxMouseEvent &event) {
     Refresh();
     return;
   }
+  if (IsOnCollapseButton(m_tabs[index], pt)) {
+    // Like the close button: it works when the mouse is released on it.
+    m_collapsePressed = m_collapseHover = m_tabs[index].window;
+    CaptureMouse();
+    Refresh();
+    return;
+  }
 
   m_dragged = m_tabs[index].window;
   m_pressPoint = pt;
@@ -1090,6 +1164,8 @@ void GlyphTabBar::OnLeftDown(wxMouseEvent &event) {
 void GlyphTabBar::OnLeftUp(wxMouseEvent &event) {
   wxWindow *const closed = m_closePressed;
   const bool onButton = closed && m_closeHover == closed;
+  wxWindow *const collapsed = m_collapsePressed;
+  const bool onCollapse = collapsed && m_collapseHover == collapsed;
   wxWindow *const dragged = m_dragged;
   const int drop = m_dropIndex;
   const int groupPressed = m_groupPressed;
@@ -1112,6 +1188,16 @@ void GlyphTabBar::OnLeftUp(wxMouseEvent &event) {
     const int index = Find(closed);
     if (index != wxNOT_FOUND && m_callbacks.close) {
       m_callbacks.close(static_cast<size_t>(index));
+    }
+  }
+  if (onCollapse) {
+    const int index = Find(collapsed);
+    const int group =
+        index != wxNOT_FOUND ? m_tabs[static_cast<size_t>(index)].group
+                             : kNoGroup;
+    if (group != kNoGroup && SetGroupCollapsed(group, true) &&
+        m_callbacks.groupChanged) {
+      m_callbacks.groupChanged(group);
     }
   }
   if (UpdateHover(event.GetPosition())) {
@@ -1286,6 +1372,8 @@ void GlyphTabBar::EndMouseAction() {
   m_dropIndex = -1;
   m_groupPressed = kNoGroup;
   m_closePressed = nullptr;
+  m_collapsePressed = nullptr;
+  m_collapseHover = nullptr;
   Refresh();
   if (resized && m_onWidthChanged) {
     m_onWidthChanged(m_width);

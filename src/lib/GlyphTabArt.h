@@ -36,7 +36,7 @@ public:
   void SetColour(const wxColour &colour) override;
   void SetActiveColour(const wxColour &colour) override;
   // The outline of the current tab: all around a pill, and on the outer sides
-  // of a Browser tab. The default is the magenta of the theme.
+  // of a Browser tab. The default is the colour of the tab itself: no outline.
   void SetOutlineColour(const wxColour &colour);
   // The colour behind the tabs. The hover colour is derived from it; the
   // current tab stays the terminal background.
