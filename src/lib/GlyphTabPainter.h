@@ -259,12 +259,14 @@ private:
   // The width of a line (a pen, an outline, a strip): @p dips with
   // GlyphFromDIP(), and at least @p least pixels, so it is never 0.
   static int LineWidth(const wxWindow *wnd, int dips = 1, int least = 1);
-  // The size of the plus on the header of a group, for a chip that is
-  // @p chipHeight high.
-  int IndicatorSize(wxWindow *wnd, int chipHeight) const;
-  // The plus (or the minus) as a bitmap of @p size pixels, drawn from an SVG that is made
-  // in memory. It is empty without SVG support.
-  wxBitmap GetIndicatorBitmap(bool collapsed, const wxColour &colour, int size);
+  // The size of the plus on the header of a group, in logical pixels. It comes
+  // from the line height of the tab font.
+  int IndicatorSize(wxWindow *wnd) const;
+  // The plus (or the minus) as a bitmap of @p size logical pixels, drawn from
+  // an SVG that is made in memory. It has the content scale factor of @p wnd,
+  // so it is sharp on Retina screens. It is empty without SVG support.
+  wxBitmap GetIndicatorBitmap(wxWindow *wnd, bool collapsed,
+                              const wxColour &colour, int size);
   // The space above and below the label, in pixels.
   int PaddingY(wxWindow *wnd) const;
   // The colours to draw @p tab with: its own, or the ones of the painter.
@@ -296,6 +298,7 @@ private:
   wxColour m_fgNormal; // Text of the other tabs.
   wxColour m_fgDimmed; // Buttons of the other tabs.
   wxColour m_fgHover;  // Text of a tab under the mouse.
-  // The signs that were made: by collapsed, colour and size.
-  std::map<std::tuple<bool, unsigned long, int>, wxBitmap> m_indicatorCache;
+  // The signs that were made: by collapsed, colour, size and scale factor.
+  std::map<std::tuple<bool, unsigned long, int, double>, wxBitmap>
+      m_indicatorCache;
 };

@@ -52,8 +52,9 @@ constexpr int kCloseSize = 16;
 // The least width of the header of a group in a horizontal bar, in DIPs.
 constexpr int kMinHeaderWidth = 36;
 // The plus on the header of a group tells if the group is collapsed or not.
-// It is 40% of the height of the header, but not less than this, in DIPs. The
-// space between it and the name is also in DIPs.
+// It is 3/4 of the line height of the tab font, so it keeps its size next to
+// the name on all platforms, but not less than this, in DIPs. The space between
+// it and the name is also in DIPs.
 constexpr int kMinIndicatorSize = 8;
 constexpr int kIndicatorGap = 8;
 #ifdef __WXGTK__
@@ -804,7 +805,7 @@ wxSize GlyphTabPainter::GetGroupHeaderSize(wxWindow *wnd,
   wxSize size = GetTabSize(wnd, HeaderTab(group));
   // The plus, and the space after it when there is an icon or a name. The
   // chip is as high as the tab.
-  size.x += IndicatorSize(wnd, size.y) +
+  size.x += IndicatorSize(wnd) +
             (HasHeaderLabel(group) ? GlyphFromDIP(wnd, kIndicatorGap) : 0);
   // A tab puts a margin after its icon. A header without a name has none.
   if (group.bitmap.IsOk() && group.name.empty()) {
@@ -823,13 +824,21 @@ int GlyphTabPainter::GetVerticalGroupHeaderHeight(wxWindow *wnd,
   return GetVerticalTabHeight(wnd, HeaderTab(group));
 }
 
-int GlyphTabPainter::IndicatorSize(wxWindow *wnd, int chipHeight) const {
-  return std::max(GlyphFromDIP(wnd, kMinIndicatorSize), chipHeight * 2 / 5);
+int GlyphTabPainter::IndicatorSize(wxWindow *wnd) const {
+  // From the font, not from the height of the chip: on macOS the chip is low
+  // (small padding), and 40% of it made a plus half as high as the name.
+  return std::max(GlyphFromDIP(wnd, kMinIndicatorSize),
+                  LineHeight(wnd) * 3 / 4);
 }
 
-wxBitmap GlyphTabPainter::GetIndicatorBitmap(bool collapsed,
+wxBitmap GlyphTabPainter::GetIndicatorBitmap(wxWindow *wnd, bool collapsed,
                                              const wxColour &colour, int size) {
-  const auto key = std::make_tuple(collapsed, colour.GetRGB(), size);
+  // @p size is in logical pixels. On macOS (Retina) a logical pixel is two
+  // pixels of the screen: make the bitmap that big and give it the scale
+  // factor, or it is scaled up and blurred. On Windows and GTK this is 1, as
+  // logical pixels are already pixels of the screen there.
+  const double scale = wnd->GetContentScaleFactor();
+  const auto key = std::make_tuple(collapsed, colour.GetRGB(), size, scale);
   if (const auto found = m_indicatorCache.find(key);
       found != m_indicatorCache.end()) {
     return found->second;
@@ -851,8 +860,14 @@ wxBitmap GlyphTabPainter::GetIndicatorBitmap(bool collapsed,
   const wxScopedCharBuffer data = svg.utf8_str();
   const wxBitmapBundle bundle =
       wxBitmapBundle::FromSVG(data.data(), wxSize(size, size));
-  wxBitmap bitmap =
-      bundle.IsOk() ? bundle.GetBitmap(wxSize(size, size)) : wxBitmap();
+  wxBitmap bitmap;
+  if (bundle.IsOk()) {
+    const int pixels = static_cast<int>(std::lround(size * scale));
+    bitmap = bundle.GetBitmap(wxSize(pixels, pixels));
+    if (bitmap.IsOk()) {
+      bitmap.SetScaleFactor(scale);
+    }
+  }
   // Few sizes and colours are used, but do not let the cache grow without end.
   if (m_indicatorCache.size() > 64) {
     m_indicatorCache.clear();
@@ -956,7 +971,7 @@ void GlyphTabPainter::DrawGroupHeader(wxDC &dc, wxWindow *wnd,
   dc.SetTextForeground(textColour);
   const int padding =
       GlyphFromDIP(wnd, IsHorizontal(inner) ? kPaddingX : kChipPaddingX);
-  const int indicator = IndicatorSize(wnd, chip.height);
+  const int indicator = IndicatorSize(wnd);
   const int gap = HasHeaderLabel(group) ? GlyphFromDIP(wnd, kIndicatorGap) : 0;
   // The icon, and the margin between it and the name.
   wxBitmap icon;
@@ -998,7 +1013,7 @@ void GlyphTabPainter::DrawGroupHeader(wxDC &dc, wxWindow *wnd,
   const wxRect indicatorRect(x, chip.y + (chip.height - indicator) / 2,
                              indicator, indicator);
   const wxBitmap arrow =
-      GetIndicatorBitmap(group.collapsed, arrowColour, indicator);
+      GetIndicatorBitmap(wnd, group.collapsed, arrowColour, indicator);
   if (arrow.IsOk()) {
     dc.DrawBitmap(arrow, indicatorRect.GetPosition(), true);
   } else {
