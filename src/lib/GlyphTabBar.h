@@ -133,8 +133,8 @@ public:
   //
   // A group has a name, a colour and tabs that are always next to each other.
   // A group without tabs is removed. An open group takes no room of its own:
-  // its tabs that are not current have a tint of its colour (the name is in
-  // the tooltip of the tabs). The tab under the mouse has a button (a minus)
+  // a line of its colour runs under its tabs (the name is in the tooltip of
+  // the tabs). The tab under the mouse has a button (a minus)
   // that collapses the group. A collapsed group shows only
   // its header, a chip with the name and the colour, and a click on it opens the
   // group. A group with the selected tab is never collapsed, and its tabs have
@@ -174,7 +174,7 @@ public:
 
   // Show or hide the groups. Hidden groups: the groups stay as they are (a tab
   // keeps its group, a collapsed group keeps its state), but the bar shows only
-  // the tabs, all of them, with no headers and tints.
+  // the tabs, all of them, with no headers and lines.
   void SetGroupsShown(bool shown);
   bool AreGroupsShown() const { return m_groupsShown; }
 

@@ -56,10 +56,6 @@ constexpr int kMinHeaderWidth = 36;
 // space between it and the name is also in DIPs.
 constexpr int kMinIndicatorSize = 8;
 constexpr int kIndicatorGap = 8;
-// How much of the colour of its group the background of a tab has: a tab that
-// is not under the mouse, and one that is.
-constexpr double kGroupTint = 0.18;
-constexpr double kGroupTintHover = 0.32;
 #ifdef __WXGTK__
 constexpr int kPaddingY = 10;
 #else
@@ -445,8 +441,11 @@ wxRect GlyphTabPainter::GetShapeRect(wxWindow *wnd, const wxRect &rect,
 
 wxColour GlyphTabPainter::OutlineOf(const GlyphTabInfo &tab,
                                     const wxColour &fill) const {
-  // The outline colour, and the colour of the tab itself when there is none.
-  // The current tab of a group is the same as the current tab of no group.
+  // The current tab of a group has the colour of the group. Other tabs have
+  // the outline colour, and the colour of the tab itself when there is none.
+  if (tab.groupColour.IsOk()) {
+    return tab.groupColour;
+  }
   return m_outline.IsOk() ? m_outline : fill;
 }
 
@@ -489,15 +488,6 @@ void GlyphTabPainter::DrawShape(wxDC &dc, wxWindow *wnd,
         hover.x += width;
         hover.width -= width;
         break;
-      }
-      if (tab.groupColour.IsOk() && !tab.colours) {
-        // The tabs of a group all have a fill and touch each other: a gap of a
-        // line between them keeps each one visible.
-        if (IsHorizontal(inner)) {
-          hover.Deflate(width, 0);
-        } else {
-          hover.Deflate(0, width);
-        }
       }
       DrawRoundedRect(dc, hover, radius, corners, fill);
       return;
@@ -752,15 +742,6 @@ GlyphTabPainter::ColoursOf(const GlyphTabInfo &tab) const {
     return {tab.hover && !tab.active ? Mix(bg, fg, 0.15) : bg, fg,
             Mix(bg, fg, 0.6)};
   }
-  if (!tab.active && tab.groupColour.IsOk()) {
-    // A tab of a group has a tint of the colour of the group, a little more
-    // when the mouse is on it. The current tab is not tinted: it is drawn like
-    // the current tab of no group. The text is chosen for the tinted
-    // background.
-    const wxColour fill =
-        Mix(m_bgBar, tab.groupColour, tab.hover ? kGroupTintHover : kGroupTint);
-    return {fill, TextOn(fill, tab.hover ? 0.85 : 0.6), TextOn(fill, 0.4)};
-  }
   return {tab.active  ? m_bgActive
           : tab.hover ? m_bgHover
                       : wxColour(),
@@ -919,6 +900,33 @@ wxColour GlyphTabPainter::GetGroupColour(const wxColour &colour) const {
   const double luminance =
       0.299 * m_bgBar.Red() + 0.587 * m_bgBar.Green() + 0.114 * m_bgBar.Blue();
   return m_bgBar.ChangeLightness(luminance < 128.0 ? 115 : 80);
+}
+
+void GlyphTabPainter::DrawGroupLine(wxDC &dc, wxWindow *wnd, const wxRect &span,
+                                    const wxColour &colour, wxDirection inner) {
+  // The line is along the side of the bar that is next to the pages: at the
+  // bottom of a bar above the pages, at the top of a bar below them, on the
+  // right of a bar on the left, and on the left of a bar on the right.
+  // The same thickness as the outline of the current tab.
+  const int width = LineWidth(wnd);
+  wxRect line;
+  switch (inner) {
+  case wxBOTTOM:
+    line = wxRect(span.x, span.GetBottom() + 1 - width, span.width, width);
+    break;
+  case wxTOP:
+    line = wxRect(span.x, span.y, span.width, width);
+    break;
+  case wxRIGHT:
+    line = wxRect(span.GetRight() + 1 - width, span.y, width, span.height);
+    break;
+  default:
+    line = wxRect(span.x, span.y, width, span.height);
+    break;
+  }
+  dc.SetBrush(GetGroupColour(colour));
+  dc.SetPen(*wxTRANSPARENT_PEN);
+  dc.DrawRectangle(line);
 }
 
 void GlyphTabPainter::DrawGroupHeader(wxDC &dc, wxWindow *wnd,

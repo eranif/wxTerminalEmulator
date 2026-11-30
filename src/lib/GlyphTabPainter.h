@@ -73,9 +73,8 @@ struct GlyphTabInfo {
   // of the painter.
   std::optional<GlyphColourPair> colours;
   // The colour of the group of the tab (see GlyphTabPainter::GetGroupColour()),
-  // not valid for a tab that is in no group. A tab that is not current gets a
-  // faint tint of it, so the tabs of a group are easy to tell without a header.
-  // The current tab is drawn as usual. Own colours (above) win over it.
+  // not valid for a tab that is in no group. The current tab of a group has it
+  // as its outline.
   wxColour groupColour;
   // The buttons at the end of the tab, usually the close button.
   std::vector<GlyphTabButton> buttons;
@@ -88,8 +87,8 @@ struct GlyphTabInfo {
  *        of tabs.
  *
  * The header is a small pill with the colour of the group. The bar shows it only
- * for a collapsed group: a group that is open has no header, only a tint of its
- * colour on its tabs.
+ * for a collapsed group: a group that is open has no header, only the line of its
+ * colour under its tabs (see GlyphTabPainter::DrawGroupLine()).
  */
 struct GlyphGroupInfo {
   wxString name;
@@ -214,6 +213,13 @@ public:
   // the group, in the place of a tab. Sets group.rect.
   void DrawGroupHeader(wxDC &dc, wxWindow *wnd, GlyphGroupInfo &group,
                        const wxRect &rect, wxDirection inner);
+  // The line of the colour of a group (see GetGroupColour()) along the side of
+  // the bar that is next to the pages. The line is over the tabs of the group.
+  // A collapsed group has no line. Draw it after the tabs, or what a tab draws
+  // (for example the hover) covers it. @p span is the part of the bar they
+  // take.
+  void DrawGroupLine(wxDC &dc, wxWindow *wnd, const wxRect &span,
+                     const wxColour &colour, wxDirection inner);
   // The size of the header of a group in a horizontal bar.
   wxSize GetGroupHeaderSize(wxWindow *wnd, const GlyphGroupInfo &group);
   // The height of the header of a group in a vertical bar.
