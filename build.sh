@@ -259,6 +259,8 @@ function build_glypht() {
     INFO "==================================="
     if [[ "${OS_NAME}" == *MINGW* ]]; then
       INFO "${BUILD_DIR}/install/bin/glyphbook_demo.exe"
+    elif [[ "${OS_NAME}" == "Darwin" ]]; then
+      INFO "open ${BUILD_DIR}/glyphbook_demo.app"
     else
       INFO "${BUILD_DIR}/glyphbook_demo"
     fi

@@ -531,6 +531,22 @@ if(BUILD_DEMOS)
     add_executable(
       glyphbook_demo WIN32 ${CMAKE_CURRENT_LIST_DIR}/src/demo/glyphbook_demo.cpp
       ${CMAKE_CURRENT_LIST_DIR}/src/demo/glyphbook_demo.rc)
+  elseif(APPLE)
+    # A bundle, like glypht: a plain executable gets no Dock icon and no menu
+    # bar of its own, and macOS does not bring its window to the front.
+    set(DEMO_ICON "${CMAKE_CURRENT_LIST_DIR}/assets/icon.icns")
+    set_source_files_properties(${DEMO_ICON} PROPERTIES MACOSX_PACKAGE_LOCATION
+                                                        Resources)
+    add_executable(
+      glyphbook_demo MACOSX_BUNDLE
+      ${CMAKE_CURRENT_LIST_DIR}/src/demo/glyphbook_demo.cpp ${DEMO_ICON})
+    set_target_properties(
+      glyphbook_demo
+      PROPERTIES MACOSX_BUNDLE_ICON_FILE icon.icns
+                 MACOSX_BUNDLE_BUNDLE_NAME "GlyphBook Demo"
+                 MACOSX_BUNDLE_GUI_IDENTIFIER "org.codelite.glyphbook-demo"
+                 MACOSX_BUNDLE_INFO_PLIST
+                 "${CMAKE_CURRENT_LIST_DIR}/cmake/MacOSXBundleInfo.plist.in")
   else()
     add_executable(glyphbook_demo
                    ${CMAKE_CURRENT_LIST_DIR}/src/demo/glyphbook_demo.cpp)
