@@ -140,6 +140,7 @@ private:
                                             bool checked) {
       wxMenuItem *item = outline->AppendRadioItem(wxID_ANY, label);
       item->Check(checked);
+      m_outlineItems.push_back({item->GetId(), label, colour});
       Bind(
           wxEVT_MENU,
           [this, colour](wxCommandEvent &) {
@@ -154,6 +155,7 @@ private:
     }
     outline->AppendSeparator();
     wxMenuItem *other = outline->Append(wxID_ANY, "Other...");
+    m_outlineOtherId = other->GetId();
     Bind(
         wxEVT_MENU,
         [this](wxCommandEvent &) {
@@ -232,15 +234,12 @@ private:
         },
         ID_SHOW_GROUPS);
 
-    const std::pair<int, wxDirection> positions[] = {{ID_POS_TOP, wxTOP},
-                                                     {ID_POS_BOTTOM, wxBOTTOM},
-                                                     {ID_POS_LEFT, wxLEFT},
-                                                     {ID_POS_RIGHT, wxRIGHT}};
-    for (const auto &[id, side] : positions) {
+    for (const auto &[id, side, label] : kPositions) {
       Bind(
           wxEVT_MENU,
           [this, side = side](wxCommandEvent &) {
             m_book->SetTabPosition(side);
+            UpdateMenuChecks();
           },
           id);
     }
@@ -394,6 +393,57 @@ private:
                      m_outline,
                      m_browser ? GlyphTabPainter::Style::Browser
                                : GlyphTabPainter::Style::Pills);
+    UpdateMenuChecks();
+  }
+
+  static bool SameColour(const wxColour &a, const wxColour &b) {
+    return a.IsOk() == b.IsOk() && (!a.IsOk() || a.GetRGBA() == b.GetRGBA());
+  }
+
+  // A change from the context menu of a tab: the radio items of the menu bar
+  // show it too. A colour from "Other..." has no item: the old one stays.
+  void UpdateMenuChecks() {
+    wxMenuBar *bar = GetMenuBar();
+    if (!bar) {
+      return;
+    }
+    for (const auto &[id, side, label] : kPositions) {
+      if (side == m_book->GetTabPosition()) {
+        bar->Check(id, true);
+      }
+    }
+    bar->Check(m_browser ? ID_STYLE_BROWSER : ID_STYLE_PILLS, true);
+    for (const OutlineItem &item : m_outlineItems) {
+      if (SameColour(item.colour, m_outline)) {
+        bar->Check(item.id, true);
+      }
+    }
+  }
+
+  // The position, the style and the outline colour of the tabs, as submenus
+  // of @p menu, to try them fast. They use the IDs of the menu bar, so the
+  // handlers of the frame run.
+  void AppendViewMenus(wxMenu &menu) {
+    auto *position = new wxMenu;
+    for (const auto &[id, side, label] : kPositions) {
+      position->AppendRadioItem(id, label)
+          ->Check(side == m_book->GetTabPosition());
+    }
+    menu.AppendSubMenu(position, "Tab Position");
+
+    auto *style = new wxMenu;
+    style->AppendRadioItem(ID_STYLE_PILLS, "Pills")->Check(!m_browser);
+    style->AppendRadioItem(ID_STYLE_BROWSER, "Browser")->Check(m_browser);
+    menu.AppendSubMenu(style, "Tab Style");
+
+    auto *outline = new wxMenu;
+    for (const OutlineItem &item : m_outlineItems) {
+      outline->AppendRadioItem(item.id, item.label)
+          ->Check(SameColour(item.colour, m_outline));
+    }
+    outline->AppendSeparator();
+    outline->Append(m_outlineOtherId, "Other...");
+    menu.AppendSubMenu(outline, "Outline Colour");
   }
   void SetStyle(bool browser) {
     m_browser = browser;
@@ -454,6 +504,8 @@ private:
     menu.Bind(
         wxEVT_MENU, [this, page](wxCommandEvent &) { m_book->DeletePage(page); },
         close->GetId());
+    menu.AppendSeparator();
+    AppendViewMenus(menu);
     PopupMenu(&menu);
   }
 
@@ -526,6 +578,25 @@ private:
   bool m_browser{true};
   // The outline of the current tab; not valid: the colour of the tab itself.
   wxColour m_outline;
+  // The outline colours of the menu bar, for the context menu of a tab.
+  struct OutlineItem {
+    int id;
+    wxString label;
+    wxColour colour;
+  };
+  std::vector<OutlineItem> m_outlineItems;
+  int m_outlineOtherId{wxID_NONE};
+
+  struct PositionItem {
+    int id;
+    wxDirection side;
+    const char *label;
+  };
+  static constexpr PositionItem kPositions[] = {
+      {ID_POS_TOP, wxTOP, "Top"},
+      {ID_POS_BOTTOM, wxBOTTOM, "Bottom"},
+      {ID_POS_LEFT, wxLEFT, "Left"},
+      {ID_POS_RIGHT, wxRIGHT, "Right"}};
 };
 
 class DemoApp : public wxApp {
