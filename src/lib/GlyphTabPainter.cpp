@@ -982,10 +982,12 @@ void GlyphTabPainter::DrawGroupHeader(wxDC &dc, wxWindow *wnd,
                 (group.name.empty() ? 0 : GlyphFromDIP(wnd, kMargin));
   }
   wxString text = group.name;
-  // In a vertical bar the pill fits its content (like the label of a group in
-  // Firefox), from the start of the row, and is not as wide as the bar. In a
-  // horizontal bar the row is already as wide as the header needs.
-  if (!IsHorizontal(inner)) {
+  // In a vertical bar the pill of a shown group fits its content (like the
+  // label of a group in Firefox), from the start of the row, and is not as wide
+  // as the bar. A collapsed group has no tabs under it: its pill takes the
+  // whole row, like a tab, so it is easy to see and to click. In a horizontal
+  // bar the row is already as wide as the header needs.
+  if (!IsHorizontal(inner) && !group.collapsed) {
     const int natural = 2 * padding + indicator + gap + iconWidth +
                         (text.empty() ? 0 : dc.GetTextExtent(text).x);
     chip.width = std::min(chip.width, natural);
