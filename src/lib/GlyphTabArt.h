@@ -24,10 +24,7 @@
  */
 class GlyphTabArt : public wxAuiTabArtBase {
 public:
-  using Style = GlyphTabPainter::Style;
-
-  explicit GlyphTabArt(const wxTerminalTheme &theme,
-                       Style style = Style::Pills);
+  explicit GlyphTabArt(const wxTerminalTheme &theme);
   ~GlyphTabArt() override = default;
 
   wxNODISCARD wxAuiTabArt *Clone() override;
@@ -35,8 +32,8 @@ public:
   // The colours come from the theme: these only change the text colours.
   void SetColour(const wxColour &colour) override;
   void SetActiveColour(const wxColour &colour) override;
-  // The outline of the current tab: all around a pill, and on the outer sides
-  // of a Browser tab. The default is the colour of the tab itself: no outline.
+  // The outline of the current tab, on its outer sides. The default is the
+  // colour of the tab itself: no outline.
   void SetOutlineColour(const wxColour &colour);
   // The colour behind the tabs. The hover colour is derived from it; the
   // current tab stays the terminal background.

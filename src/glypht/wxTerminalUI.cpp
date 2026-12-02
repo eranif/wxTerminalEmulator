@@ -45,8 +45,8 @@ static void wxCrafterntzRqwInitBitmapResources()
         else wxFileSystem::AddHandler(new wxMemoryFSHandlerBase);
     }
 
-    XRC_ADD_FILE(wxT("XRC_resource/wxTerminalUI.cpp$C__msys64_home_eran_devl_wxTerminalEmulator_src_glypht_wxTerminalUI_wxterminalemulator_bitmaps.xrc"), xml_res_file_0, xml_res_size_0, wxT("text/xml"));
-    wxXmlResource::Get()->Load(wxT("memory:XRC_resource/wxTerminalUI.cpp$C__msys64_home_eran_devl_wxTerminalEmulator_src_glypht_wxTerminalUI_wxterminalemulator_bitmaps.xrc"));
+    XRC_ADD_FILE(wxT("XRC_resource/wxTerminalUI.cpp$_Users_eifrah_devl_wxTerminalEmulator_src_glypht_wxTerminalUI_wxterminalemulator_bitmaps.xrc"), xml_res_file_0, xml_res_size_0, wxT("text/xml"));
+    wxXmlResource::Get()->Load(wxT("memory:XRC_resource/wxTerminalUI.cpp$_Users_eifrah_devl_wxTerminalEmulator_src_glypht_wxTerminalUI_wxterminalemulator_bitmaps.xrc"));
 }
 
 
@@ -166,18 +166,6 @@ SettingsBaseDlg::SettingsBaseDlg(wxWindow* parent, wxWindowID id, const wxString
     m_choiceTabPosition = new wxChoice(m_panel171, wxID_ANY, wxDefaultPosition, wxDLG_UNIT(m_panel171, wxSize(-1,-1)), m_choiceTabPositionArr, 0);
     
     flexGridSizer192->Add(m_choiceTabPosition, 0, wxALL|wxEXPAND, WXC_FROM_DIP(5));
-    
-    m_staticText201 = new wxStaticText(m_panel171, wxID_ANY, _("Tab Style:"), wxDefaultPosition, wxDLG_UNIT(m_panel171, wxSize(-1,-1)), 0);
-    
-    flexGridSizer192->Add(m_staticText201, 0, wxALL|wxALIGN_RIGHT|wxALIGN_CENTER_VERTICAL, WXC_FROM_DIP(5));
-    
-    wxArrayString m_choiceTabStyleArr;
-    m_choiceTabStyleArr.Add(_("Browser"));
-    m_choiceTabStyleArr.Add(_("Pills"));
-    m_choiceTabStyle = new wxChoice(m_panel171, wxID_ANY, wxDefaultPosition, wxDLG_UNIT(m_panel171, wxSize(-1,-1)), m_choiceTabStyleArr, 0);
-    m_choiceTabStyle->SetSelection(0);
-    
-    flexGridSizer192->Add(m_choiceTabStyle, 0, wxALL|wxEXPAND, WXC_FROM_DIP(5));
     
     m_staticText203 = new wxStaticText(m_panel171, wxID_ANY, _("Tab Outline Colour:"), wxDefaultPosition, wxDLG_UNIT(m_panel171, wxSize(-1,-1)), 0);
     

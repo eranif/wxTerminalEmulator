@@ -123,14 +123,6 @@ TabPosition AppConfig::TabPositionFromString(const wxString &value) {
   return TabPosition::Top;
 }
 
-wxString AppConfig::TabStyleToString(TabStyle style) {
-  return style == TabStyle::Pills ? "pills" : "browser";
-}
-
-TabStyle AppConfig::TabStyleFromString(const wxString &value) {
-  return value.Lower() == "pills" ? TabStyle::Pills : TabStyle::Browser;
-}
-
 wxString AppConfig::TabSizeToString(TabSize size) {
   switch (size) {
   case TabSize::Tiny:
@@ -350,8 +342,6 @@ bool AppPersistence::Load(AppConfig &config) {
         config.SetTabOutlineColour(value);
       } else if (key == "tabposition") {
         config.SetTabPosition(AppConfig::TabPositionFromString(value));
-      } else if (key == "tabstyle") {
-        config.SetTabStyle(AppConfig::TabStyleFromString(value));
       } else if (key == "tabsize") {
         config.SetTabSize(AppConfig::TabSizeFromString(value));
       } else if (key == "shell") {
@@ -415,7 +405,6 @@ bool AppPersistence::Save(const AppConfig &config) {
   file.AddLine("taboutline=" + config.GetTabOutlineColour());
   file.AddLine("tabposition=" +
                AppConfig::TabPositionToString(config.GetTabPosition()));
-  file.AddLine("tabstyle=" + AppConfig::TabStyleToString(config.GetTabStyle()));
   file.AddLine("tabsize=" + AppConfig::TabSizeToString(config.GetTabSize()));
   file.AddLine("font=" + config.GetFont().GetNativeFontInfoDesc());
   file.AddLine(wxString::Format(

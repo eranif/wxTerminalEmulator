@@ -1,6 +1,6 @@
 // A window to try the tab groups of GlyphBook by hand: it has a book with many
-// tabs, some of them in groups, menus to change the groups, the position and
-// the style of the tabs, and a log of the events of the book.
+// tabs, some of them in groups, menus to change the groups, the position of
+// the tabs and the theme, and a log of the events of the book.
 //
 // Build it with -DBUILD_DEMOS=ON (target glyphbook_demo).
 
@@ -37,8 +37,6 @@ enum {
   ID_POS_BOTTOM,
   ID_POS_LEFT,
   ID_POS_RIGHT,
-  ID_STYLE_PILLS,
-  ID_STYLE_BROWSER,
   ID_THEME_DARK,
   ID_THEME_LIGHT,
   ID_SHOW_GROUPS,
@@ -123,14 +121,10 @@ private:
     view->AppendRadioItem(ID_POS_LEFT, "Tabs on the &Left");
     view->AppendRadioItem(ID_POS_RIGHT, "Tabs on the &Right");
     view->AppendSeparator();
-    view->AppendRadioItem(ID_STYLE_PILLS, "&Pills");
-    view->AppendRadioItem(ID_STYLE_BROWSER, "B&rowser");
-    view->AppendSeparator();
     view->AppendRadioItem(ID_THEME_DARK, "&Dark Theme");
     view->AppendRadioItem(ID_THEME_LIGHT, "L&ight Theme");
-    // What the demo starts with: tabs on the left, Browser style.
+    // What the demo starts with: tabs on the left.
     view->Check(ID_POS_LEFT, true);
-    view->Check(ID_STYLE_BROWSER, true);
 
     // The outline of the current tab: by default it is the colour of the tab
     // itself, so no outline is seen.
@@ -243,10 +237,6 @@ private:
           },
           id);
     }
-    Bind(wxEVT_MENU, [this](wxCommandEvent &) { SetStyle(false); },
-         ID_STYLE_PILLS);
-    Bind(wxEVT_MENU, [this](wxCommandEvent &) { SetStyle(true); },
-         ID_STYLE_BROWSER);
     Bind(wxEVT_MENU, [this](wxCommandEvent &) { SetDark(true); },
          ID_THEME_DARK);
     Bind(wxEVT_MENU, [this](wxCommandEvent &) { SetDark(false); },
@@ -390,9 +380,7 @@ private:
   void ApplyTheme() {
     m_book->SetTheme(m_dark ? wxTerminalTheme::MakeDarkTheme()
                             : wxTerminalTheme::MakeLightTheme(),
-                     m_outline,
-                     m_browser ? GlyphTabPainter::Style::Browser
-                               : GlyphTabPainter::Style::Pills);
+                     m_outline);
     UpdateMenuChecks();
   }
 
@@ -412,7 +400,6 @@ private:
         bar->Check(id, true);
       }
     }
-    bar->Check(m_browser ? ID_STYLE_BROWSER : ID_STYLE_PILLS, true);
     for (const OutlineItem &item : m_outlineItems) {
       if (SameColour(item.colour, m_outline)) {
         bar->Check(item.id, true);
@@ -420,7 +407,7 @@ private:
     }
   }
 
-  // The position, the style and the outline colour of the tabs, as submenus
+  // The position and the outline colour of the tabs, as submenus
   // of @p menu, to try them fast. They use the IDs of the menu bar, so the
   // handlers of the frame run.
   void AppendViewMenus(wxMenu &menu) {
@@ -431,11 +418,6 @@ private:
     }
     menu.AppendSubMenu(position, "Tab Position");
 
-    auto *style = new wxMenu;
-    style->AppendRadioItem(ID_STYLE_PILLS, "Pills")->Check(!m_browser);
-    style->AppendRadioItem(ID_STYLE_BROWSER, "Browser")->Check(m_browser);
-    menu.AppendSubMenu(style, "Tab Style");
-
     auto *outline = new wxMenu;
     for (const OutlineItem &item : m_outlineItems) {
       outline->AppendRadioItem(item.id, item.label)
@@ -444,10 +426,6 @@ private:
     outline->AppendSeparator();
     outline->Append(m_outlineOtherId, "Other...");
     menu.AppendSubMenu(outline, "Outline Colour");
-  }
-  void SetStyle(bool browser) {
-    m_browser = browser;
-    ApplyTheme();
   }
   void SetDark(bool dark) {
     m_dark = dark;
@@ -575,7 +553,6 @@ private:
   size_t m_tabCount{0};
   size_t m_groupCount{0};
   bool m_dark{true};
-  bool m_browser{true};
   // The outline of the current tab; not valid: the colour of the tab itself.
   wxColour m_outline;
   // The outline colours of the menu bar, for the context menu of a tab.

@@ -4,8 +4,8 @@
 
 #include <algorithm>
 
-GlyphTabArt::GlyphTabArt(const wxTerminalTheme &theme, Style style)
-    : wxAuiTabArtBase(), m_painter(theme, style) {
+GlyphTabArt::GlyphTabArt(const wxTerminalTheme &theme)
+    : wxAuiTabArtBase(), m_painter(theme) {
   InitBitmaps();
 }
 
@@ -80,13 +80,11 @@ int GlyphTabArt::DrawPageTab(wxDC &dc, wxWindow *wnd, wxAuiNotebookPage &page,
   int xExtent = 0;
   const wxSize size = GetPageTabSize(dc, wnd, page, &xExtent);
   wxRect tabRect(rect.GetPosition(), size);
-  // Browser: the tab reaches the terminal, so it uses the whole height of the
-  // row that AUI gives, not the height of the tab. Otherwise a strip of the bar
-  // shows between the tab and the page when the row is taller. The hit area
+  // The tab reaches the terminal, so it uses the whole height of the row that
+  // AUI gives, not the height of the tab. Otherwise a strip of the bar shows
+  // between the tab and the page when the row is taller. The hit area
   // (page.rect) is the same, so the whole drawn tab can be clicked.
-  if (m_painter.GetStyle() == Style::Browser) {
-    tabRect.height = rect.height;
-  }
+  tabRect.height = rect.height;
 
   // The terminal is below the tabs, or above them with wxAUI_NB_BOTTOM.
   m_painter.DrawTab(dc, wnd, tab, tabRect,

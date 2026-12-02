@@ -49,43 +49,31 @@ constexpr int kCloseHighlightGrow = 4;
 constexpr int kCloseHighlightRadius = 4;
 // The size of the close button, in DIPs.
 constexpr int kCloseSize = 16;
-// The least width of the header of a group in a horizontal bar, in DIPs.
+// The header of a group is a small tab (see DrawGroupHeader()). In DIPs: its
+// least width in a horizontal bar, the space above and below its name, the
+// space at the start and the end of its content, the space between the plus
+// (or the minus) and the name, the gap between it and the tabs next to it,
+// and the radius of its corners.
 constexpr int kMinHeaderWidth = 36;
+constexpr int kHeaderPaddingY = 3;
+constexpr int kHeaderPaddingX = 8;
+constexpr int kHeaderSignGap = 6;
+constexpr int kHeaderGap = 1;
+constexpr int kHeaderRadius = 5;
 // The plus on the header of a group tells if the group is collapsed or not.
-// It is 3/4 of the line height of the tab font, so it keeps its size next to
-// the name on all platforms, but not less than this, in DIPs. The space between
-// it and the name is also in DIPs.
+// It is 3/4 of the line height of the font of the name, so it keeps its size
+// next to the name on all platforms, but not less than this, in DIPs.
 constexpr int kMinIndicatorSize = 8;
-constexpr int kIndicatorGap = 8;
 #ifdef __WXGTK__
 constexpr int kPaddingY = 10;
 #else
 constexpr int kPaddingY = 6;
 #endif
 
-// Browser: the space between the outer edge of the bar and the tab.
+// The space between the outer edge of the bar and the tab.
 constexpr int kTopGap = 4;
 // The radius of the corners of the current tab and of the highlight.
 constexpr int kTabRadius = 8;
-// Pills: the space around a pill, which is the gap between two pills, and the
-// radius of its corners.
-constexpr int kPillGapX = 3;
-constexpr int kPillGapY = 4;
-constexpr int kPillRadius = 2;
-// Pills in a vertical bar: the space between a pill and the sides of the bar,
-// and above and below a pill.
-constexpr int kVPillGapX = 6;
-constexpr int kVPillGapY = 2;
-
-// The chip of a collapsed group is a small pill: how far it is from the sides of
-// its row, in DIPs, in a horizontal bar and in a vertical one.
-constexpr int kChipInsetX = 2;
-constexpr int kChipInsetY = 4;
-constexpr int kVChipInsetX = 6;
-constexpr int kVChipInsetY = 3;
-// The space at each side of the content of the pill in a vertical bar, in DIPs.
-constexpr int kChipPaddingX = 8;
-
 
 // The corners of a rectangle that are rounded (see DrawRoundedRect()).
 enum Corner {
@@ -282,25 +270,19 @@ int GlyphTabPainter::LineWidth(const wxWindow *wnd, int dips, int least) {
   return std::max(least, GlyphFromDIP(wnd, dips));
 }
 
-GlyphTabPainter::GlyphTabPainter(const wxTerminalTheme &theme, Style style)
-    : m_style(style), m_font(*wxNORMAL_FONT), m_fgActive(theme.fg) {
+GlyphTabPainter::GlyphTabPainter(const wxTerminalTheme &theme)
+    : m_font(*wxNORMAL_FONT), m_fgActive(theme.fg) {
   m_bgTerminal = theme.bg;
   m_fgTheme = theme.fg;
-  if (m_style == Style::Pills) {
-    // The bar looks like the terminal.
-    SetBarColour(theme.bg);
-  } else {
-    // The bar is darker than the terminal, like the bar of a browser.
-    const double luminance = 0.299 * theme.bg.Red() + 0.587 * theme.bg.Green() +
-                             0.114 * theme.bg.Blue();
-    SetBarColour(Mix(theme.bg, *wxBLACK, luminance < 128.0 ? 0.35 : 0.08));
-  }
+  // The bar is darker than the terminal, like the bar of a browser.
+  const double luminance = 0.299 * theme.bg.Red() + 0.587 * theme.bg.Green() +
+                           0.114 * theme.bg.Blue();
+  SetBarColour(Mix(theme.bg, *wxBLACK, luminance < 128.0 ? 0.35 : 0.08));
 }
 
 void GlyphTabPainter::SetBarColour(const wxColour &colour) {
-  // Both styles use the same colours: the current tab is the terminal
-  // background, and a hovered tab is a mix of the bar and the text colour.
-  // Only the shape and the outline differ.
+  // The current tab is the terminal background, and a hovered tab is a mix of
+  // the bar and the text colour.
   m_bgBar = colour;
   m_bgActive = m_bgTerminal;
   m_bgHover = Mix(colour, m_fgTheme, 0.12);
@@ -329,16 +311,10 @@ void GlyphTabPainter::DrawBarBackground(wxDC &dc, wxWindow *wnd,
     dc.DrawRectangle(rect);
   }
   // A line along the side next to the pages. The current tab covers it (see
-  // DrawShape()), so it is not drawn under it. Pills have it only in a
-  // vertical bar.
-  if (m_style == Style::Browser || !IsHorizontal(inner)) {
-    // Without an outline colour the line is the colour of the current tab, so
-    // it is not seen next to it.
-    dc.SetBrush(m_style == Style::Pills ? m_bgHover
-                : m_outline.IsOk()      ? m_outline
-                                        : m_bgActive);
-    dc.DrawRectangle(InnerStrip(rect, inner, LineWidth(wnd)));
-  }
+  // DrawShape()), so it is not drawn under it. Without an outline colour the
+  // line is the colour of the current tab, so it is not seen next to it.
+  dc.SetBrush(m_outline.IsOk() ? m_outline : m_bgActive);
+  dc.DrawRectangle(InnerStrip(rect, inner, LineWidth(wnd)));
 }
 
 void GlyphTabPainter::DrawTab(wxDC &dc, wxWindow *wnd, GlyphTabInfo &tab,
@@ -382,8 +358,8 @@ void GlyphTabPainter::DrawDropDownButton(wxDC &dc, wxWindow *wnd,
 }
 
 // The row @p rect without the gap on its outer side (the side away from the
-// terminal): the shape of a tab of the Browser style, which touches the
-// terminal on the inner side.
+// terminal): the shape of a tab, which touches the terminal on the inner
+// side.
 static wxRect WithoutOuterGap(wxWindow *wnd, const wxRect &rect,
                               wxDirection inner) {
   wxRect shape = rect;
@@ -408,7 +384,7 @@ static wxRect WithoutOuterGap(wxWindow *wnd, const wxRect &rect,
 }
 
 // The corners on the outer side (the side away from the terminal): the ones
-// that are rounded in the Browser look.
+// that are rounded.
 static int OuterCorners(wxDirection inner) {
   switch (inner) {
   case wxBOTTOM:
@@ -424,19 +400,8 @@ static int OuterCorners(wxDirection inner) {
 
 wxRect GlyphTabPainter::GetShapeRect(wxWindow *wnd, const wxRect &rect,
                                      wxDirection inner) const {
-  wxRect shape = rect;
-  if (m_style == Style::Pills) {
-    // There is a gap around the pill.
-    if (IsHorizontal(inner)) {
-      shape.Deflate(GlyphFromDIP(wnd, kPillGapX), GlyphFromDIP(wnd, kPillGapY));
-    } else {
-      shape.Deflate(GlyphFromDIP(wnd, kVPillGapX), GlyphFromDIP(wnd, kVPillGapY));
-    }
-    return shape;
-  }
-
-  // Browser: the tab is a little away from the outer edge of the bar, and
-  // touches the terminal on the inner edge.
+  // The tab is a little away from the outer edge of the bar, and touches the
+  // terminal on the inner edge.
   return WithoutOuterGap(wnd, rect, inner);
 }
 
@@ -454,16 +419,6 @@ void GlyphTabPainter::DrawShape(wxDC &dc, wxWindow *wnd,
                                 const GlyphTabInfo &tab, const wxRect &shape,
                                 wxDirection inner) const {
   const wxColour fill = ColoursOf(tab).fill;
-  if (m_style == Style::Pills) {
-    if (fill.IsOk()) {
-      // The current pill has a thin outline.
-      DrawRoundedRect(dc, shape, GlyphFromDIP(wnd, kPillRadius), kAllCorners, fill,
-                      tab.active ? OutlineOf(tab, fill) : wxColour{},
-                      LineWidth(wnd));
-    }
-    return;
-  }
-
   if (fill.IsOk()) {
     // Rounded corners on the outer side only. The inner side touches the
     // terminal, so the tab looks like a part of it, also when it is hovered.
@@ -765,70 +720,55 @@ wxSize GlyphTabPainter::GetTabSize(wxWindow *wnd, const GlyphTabInfo &tab) {
   size.x +=
       GlyphFromDIP(wnd, kPaddingX) +
       GlyphFromDIP(wnd, GetButtonsWidth(wnd, tab) ? kButtonPaddingX : kPaddingX);
-  size.y += 2 * PaddingY(wnd);
-  if (m_style == Style::Pills) {
-    size.x += 2 * GlyphFromDIP(wnd, kPillGapX);
-    size.y += 2 * GlyphFromDIP(wnd, kPillGapY);
-  } else {
-    size.y += GlyphFromDIP(wnd, kTopGap);
-  }
+  size.y += 2 * PaddingY(wnd) + GlyphFromDIP(wnd, kTopGap);
   return size;
 }
 
 int GlyphTabPainter::GetVerticalTabHeight(wxWindow *wnd,
                                           const GlyphTabInfo &tab) {
-  int height = GetContentSize(wnd, tab).y + 2 * PaddingY(wnd);
-  if (m_style == Style::Pills) {
-    height += 2 * GlyphFromDIP(wnd, kVPillGapY);
-  }
-  return height;
+  return GetContentSize(wnd, tab).y + 2 * PaddingY(wnd);
 }
 
-namespace {
-// The header of a group is measured like a tab with the icon and the name of
-// the group.
-GlyphTabInfo HeaderTab(const GlyphGroupInfo &group) {
-  GlyphTabInfo tab;
-  tab.caption = group.name;
-  tab.bitmap = group.bitmap;
-  return tab;
+wxFont GlyphTabPainter::HeaderFont() const { return m_font.Smaller(); }
+
+int GlyphTabPainter::HeaderLineHeight(wxWindow *wnd) const {
+  const wxFont font = HeaderFont();
+  int lineHeight = 0;
+  wnd->GetTextExtent(wxS("Xg"), nullptr, &lineHeight, nullptr, nullptr, &font);
+  return lineHeight;
 }
 
-// True if the header shows something after the plus: an icon or a name.
-bool HasHeaderLabel(const GlyphGroupInfo &group) {
-  return !group.name.empty() || group.bitmap.IsOk();
-}
-} // namespace
-
-wxSize GlyphTabPainter::GetGroupHeaderSize(wxWindow *wnd,
-                                           const GlyphGroupInfo &group) {
-  wxSize size = GetTabSize(wnd, HeaderTab(group));
-  // The plus, and the space after it when there is an icon or a name. The
-  // chip is as high as the tab.
-  size.x += IndicatorSize(wnd) +
-            (HasHeaderLabel(group) ? GlyphFromDIP(wnd, kIndicatorGap) : 0);
-  // A tab puts a margin after its icon. A header without a name has none.
-  if (group.bitmap.IsOk() && group.name.empty()) {
-    size.x -= GlyphFromDIP(wnd, kMargin);
-  }
-  // The pill is inset from the row at both ends (see DrawGroupHeader()). Without
-  // this room the name would not fit in the pill, and it would be cut with an
-  // ellipsis.
-  size.x += 2 * GlyphFromDIP(wnd, kChipInsetX);
-  size.x = std::max(size.x, GlyphFromDIP(wnd, kMinHeaderWidth));
-  return size;
-}
-
-int GlyphTabPainter::GetVerticalGroupHeaderHeight(wxWindow *wnd,
-                                                  const GlyphGroupInfo &group) {
-  return GetVerticalTabHeight(wnd, HeaderTab(group));
-}
-
-int GlyphTabPainter::IndicatorSize(wxWindow *wnd) const {
-  // From the font, not from the height of the chip: on macOS the chip is low
-  // (small padding), and 40% of it made a plus half as high as the name.
+int GlyphTabPainter::HeaderIndicatorSize(wxWindow *wnd) const {
   return std::max(GlyphFromDIP(wnd, kMinIndicatorSize),
-                  LineHeight(wnd) * 3 / 4);
+                  HeaderLineHeight(wnd) * 3 / 4);
+}
+
+int GlyphTabPainter::HeaderTabHeight(wxWindow *wnd) const {
+  // The line of the font of the name, and the padding above and below it:
+  // lower than a tab.
+  return HeaderLineHeight(wnd) + 2 * GlyphFromDIP(wnd, kHeaderPaddingY);
+}
+
+int GlyphTabPainter::GetGroupHeaderHeight(wxWindow *wnd) {
+  // In a vertical bar the rectangle is the whole row: no gaps.
+  return HeaderTabHeight(wnd);
+}
+
+int GlyphTabPainter::GetGroupHeaderWidth(wxWindow *wnd,
+                                         const GlyphGroupInfo &group) {
+  // The gaps at both ends, the padding, the plus, and the name after a gap
+  // (see DrawGroupHeader()).
+  int width = 2 * GlyphFromDIP(wnd, kHeaderGap) +
+              2 * GlyphFromDIP(wnd, kHeaderPaddingX) +
+              HeaderIndicatorSize(wnd);
+  if (!group.name.empty()) {
+    const wxFont font = HeaderFont();
+    int textWidth = 0;
+    wnd->GetTextExtent(group.name, &textWidth, nullptr, nullptr, nullptr,
+                       &font);
+    width += GlyphFromDIP(wnd, kHeaderSignGap) + textWidth;
+  }
+  return std::max(width, GlyphFromDIP(wnd, kMinHeaderWidth));
 }
 
 wxBitmap GlyphTabPainter::GetIndicatorBitmap(wxWindow *wnd, bool collapsed,
@@ -844,7 +784,7 @@ wxBitmap GlyphTabPainter::GetIndicatorBitmap(wxWindow *wnd, bool collapsed,
     return found->second;
   }
   // The SVG is made here, in memory: no file is needed. The sign has the colour
-  // of the text of the chip. A plus is a collapsed group (it opens when it is
+  // of the text of the header. A plus is a collapsed group (it opens when it is
   // clicked), a minus is a group that is shown, like the button on the tabs of
   // a group.
   const wxString path = collapsed ? wxS("M8 3.5 V12.5 M3.5 8 H12.5")
@@ -908,6 +848,91 @@ static void DrawGroupIndicator(wxDC &dc, const wxRect &rect, bool collapsed,
   }
 }
 
+void GlyphTabPainter::DrawGroupHeader(wxDC &dc, wxWindow *wnd,
+                                      GlyphGroupInfo &group, const wxRect &row,
+                                      wxDirection inner) {
+  wxDCClipper clip(dc, row);
+  // The colour of the group and an outline of it. In a vertical bar, a plain
+  // rectangle: the whole row. In a horizontal bar, a small tab: its corners
+  // are rounded on the outer side, its side @p inner is next to the pages, and
+  // there is a small gap between it and the tabs next to it. All of it reacts
+  // to the mouse.
+  wxRect rect = row;
+  const bool horizontal = IsHorizontal(inner);
+  if (horizontal) {
+    const int gap = GlyphFromDIP(wnd, kHeaderGap);
+    // As high as it needs, on the side next to the pages, like the tabs.
+    const int height = HeaderTabHeight(wnd);
+    if (rect.height > height) {
+      if (inner == wxBOTTOM) {
+        rect.y = row.GetBottom() + 1 - height;
+      }
+      rect.height = height;
+    }
+    rect.Deflate(gap, 0);
+  }
+  group.rect = row;
+  group.chip = rect;
+  const wxColour colour = GetGroupColour(group.colour);
+  const wxColour penColour =
+      IsDark(colour) ? colour.ChangeLightness(115) : colour.ChangeLightness(85);
+  // A group with the current tab cannot be collapsed: no hover, and the minus
+  // is dimmed.
+  const wxColour fill = group.hover && !group.locked
+                            ? Mix(colour, TextOn(colour, 1.0), 0.15)
+                            : colour;
+  if (horizontal) {
+    const int radius =
+        std::min(GlyphFromDIP(wnd, kHeaderRadius), rect.height / 2);
+    DrawRoundedRect(dc, rect, radius, OuterCorners(inner), fill, penColour,
+                    LineWidth(wnd));
+  } else {
+    dc.SetBrush(fill);
+    dc.SetPen(wxPen(penColour, LineWidth(wnd)));
+    dc.DrawRectangle(rect);
+  }
+
+  // The text has a colour that can be read on the colour of the group.
+  const wxColour textColour = TextOn(colour, 0.92);
+  const wxColour signColour =
+      group.locked ? Mix(fill, textColour, 0.5) : textColour;
+
+  dc.SetFont(HeaderFont());
+  dc.SetTextForeground(textColour);
+  const int padding = GlyphFromDIP(wnd, kHeaderPaddingX);
+  const int signGap = GlyphFromDIP(wnd, kHeaderSignGap);
+  // A minus for an open group (a click collapses it), a plus for a collapsed
+  // one (a click opens it).
+  const int indicator = HeaderIndicatorSize(wnd);
+  int x = rect.x + padding;
+  const wxRect indicatorRect(x, rect.y + (rect.height - indicator) / 2,
+                             indicator, indicator);
+  const wxBitmap sign =
+      GetIndicatorBitmap(wnd, group.collapsed, signColour, indicator);
+  if (sign.IsOk()) {
+    dc.DrawBitmap(sign, indicatorRect.GetPosition(), true);
+  } else {
+    DrawGroupIndicator(dc, indicatorRect, group.collapsed, signColour);
+  }
+  x += indicator + signGap;
+
+  wxString text = group.name;
+  if (!text.empty()) {
+    const int room = std::max(rect.GetRight() + 1 - padding - x, 0);
+    if (dc.GetTextExtent(text).x > room) {
+      text = wxControl::Ellipsize(text, dc, wxELLIPSIZE_END, room);
+    }
+    dc.DrawText(text, x, rect.y + (rect.height - dc.GetCharHeight()) / 2);
+  }
+
+  // The line of the bar along the side next to the pages (see
+  // DrawBarBackground()) stays over the header: it is on that side of the row.
+  // The line of an open group is drawn later, over it.
+  dc.SetBrush(m_outline.IsOk() ? m_outline : m_bgActive);
+  dc.SetPen(*wxTRANSPARENT_PEN);
+  dc.DrawRectangle(InnerStrip(rect, inner, LineWidth(wnd)));
+}
+
 wxColour GlyphTabPainter::GetGroupColour(const wxColour &colour) const {
   if (colour.IsOk()) {
     return colour;
@@ -944,90 +969,3 @@ void GlyphTabPainter::DrawGroupLine(wxDC &dc, wxWindow *wnd, const wxRect &span,
   dc.DrawRectangle(line);
 }
 
-void GlyphTabPainter::DrawGroupHeader(wxDC &dc, wxWindow *wnd,
-                                      GlyphGroupInfo &group, const wxRect &rect,
-                                      wxDirection inner) {
-  wxDCClipper clip(dc, rect);
-  const wxColour colour = GetGroupColour(group.colour);
-  const wxColour penColour =
-      IsDark(colour) ? colour.ChangeLightness(115) : colour.ChangeLightness(85);
-
-  // The same in both styles: a small pill, inset from the row and rounded all
-  // around, with no gloss. It must not look like a tab: the current tab of a
-  // group is the one big block of colour in the bar.
-  wxRect chip = rect;
-  if (IsHorizontal(inner)) {
-    chip.Deflate(GlyphFromDIP(wnd, kChipInsetX), GlyphFromDIP(wnd, kChipInsetY));
-  } else {
-    chip.Deflate(GlyphFromDIP(wnd, kVChipInsetX),
-                 GlyphFromDIP(wnd, kVChipInsetY));
-  }
-  const wxColour textColour = TextOn(colour, 0.92);
-  const wxColour fill = group.hover && !group.locked
-                            ? Mix(colour, TextOn(colour, 1.0), 0.15)
-                            : colour;
-
-  dc.SetFont(m_font);
-  dc.SetTextForeground(textColour);
-  const int padding =
-      GlyphFromDIP(wnd, IsHorizontal(inner) ? kPaddingX : kChipPaddingX);
-  const int indicator = IndicatorSize(wnd);
-  const int gap = HasHeaderLabel(group) ? GlyphFromDIP(wnd, kIndicatorGap) : 0;
-  // The icon, and the margin between it and the name.
-  wxBitmap icon;
-  int iconWidth = 0;
-  if (group.bitmap.IsOk()) {
-    icon = group.bitmap.GetBitmapFor(wnd);
-    iconWidth = icon.GetLogicalWidth() +
-                (group.name.empty() ? 0 : GlyphFromDIP(wnd, kMargin));
-  }
-  wxString text = group.name;
-  // In a vertical bar the pill of a shown group fits its content (like the
-  // label of a group in Firefox), from the start of the row, and is not as wide
-  // as the bar. A collapsed group has no tabs under it: its pill takes the
-  // whole row, like a tab, so it is easy to see and to click. In a horizontal
-  // bar the row is already as wide as the header needs.
-  if (!IsHorizontal(inner) && !group.collapsed) {
-    const int natural = 2 * padding + indicator + gap + iconWidth +
-                        (text.empty() ? 0 : dc.GetTextExtent(text).x);
-    chip.width = std::min(chip.width, natural);
-  }
-  DrawRoundedRect(dc, chip, std::min(chip.width, chip.height) / 2, kAllCorners,
-                  fill, penColour);
-  // The row, and the pill in it: only the pill reacts to the mouse.
-  group.rect = rect;
-  group.chip = chip;
-
-  // The plus of a group that cannot be collapsed is dimmed: a mix of the
-  // colour of the text and the colour of the chip.
-  const wxColour arrowColour =
-      group.locked ? Mix(fill, textColour, 0.5) : textColour;
-
-  const int room =
-      std::max(chip.width - 2 * padding - indicator - gap - iconWidth, 0);
-  if (dc.GetTextExtent(text).x > room) {
-    text = wxControl::Ellipsize(text, dc, wxELLIPSIZE_END, room);
-  }
-  const int textWidth = text.empty() ? 0 : dc.GetTextExtent(text).x;
-  // The plus, the icon and the name together: centred in the pill.
-  const int content = indicator + gap + iconWidth + textWidth;
-  const int x = chip.x + (chip.width - content) / 2;
-  const wxRect indicatorRect(x, chip.y + (chip.height - indicator) / 2,
-                             indicator, indicator);
-  const wxBitmap arrow =
-      GetIndicatorBitmap(wnd, group.collapsed, arrowColour, indicator);
-  if (arrow.IsOk()) {
-    dc.DrawBitmap(arrow, indicatorRect.GetPosition(), true);
-  } else {
-    // No SVG support: draw the plus.
-    DrawGroupIndicator(dc, indicatorRect, group.collapsed, arrowColour);
-  }
-  if (icon.IsOk()) {
-    dc.DrawBitmap(icon, x + indicator + gap,
-                  chip.y + (chip.height - icon.GetLogicalHeight()) / 2, true);
-  }
-  if (!text.empty()) {
-    dc.DrawText(text, x + indicator + gap + iconWidth,
-                chip.y + (chip.height - dc.GetCharHeight()) / 2);
-  }
-}

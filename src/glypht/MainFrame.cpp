@@ -90,12 +90,6 @@ long TabPositionFlag(TabPosition position) {
 constexpr long kTabPositionFlags = wxAUI_NB_TOP | wxAUI_NB_BOTTOM;
 
 #if wxCHECK_VERSION(3, 3, 0)
-// The look of the tabs of the settings, as the art of the notebook.
-GlyphTabPainter::Style TabArtStyle(TabStyle style) {
-  return style == TabStyle::Pills ? GlyphTabPainter::Style::Pills
-                                  : GlyphTabPainter::Style::Browser;
-}
-
 // The room above and below the label of a tab, in DIPs, for the tab size of
 // the settings. The default of GlyphTabPainter is 6 DIPs, and 10 DIPs on GTK
 // (see kPaddingY in GlyphTabPainter.cpp); Medium is 3 DIPs more, and each
@@ -895,7 +889,7 @@ void MyFrame::ApplyTabArt(const wxTerminalTheme &theme,
   m_tabTheme = theme;
   m_tabOutlineColour = outlineColour;
 #if wxCHECK_VERSION(3, 3, 0)
-  auto *art = new GlyphTabArt(theme, TabArtStyle(m_config.GetTabStyle()));
+  auto *art = new GlyphTabArt(theme);
   art->SetOutlineColour(AppConfig::GetTabOutlineColourOf(theme, outlineColour));
   // The bar is the button face, like the rest of the window.
   art->SetBarColour(wxSystemSettings::GetColour(wxSYS_COLOUR_BTNFACE));
@@ -1463,7 +1457,6 @@ void MyFrame::OnSettings(wxCommandEvent &event) {
     m_config.SetBlockCursor(dlg.GetBlockCursor());
     m_config.SetTabOutlineColour(dlg.GetTabOutlineColour());
     m_config.SetTabPosition(dlg.GetTabPosition());
-    m_config.SetTabStyle(dlg.GetTabStyle());
     m_config.SetFont(dlg.GetFont());
     m_config.SetShellExecutable(dlg.GetShellExecutable());
     m_config.SetShellArgs(dlg.GetShellArgs());

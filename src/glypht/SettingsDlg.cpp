@@ -31,12 +31,6 @@ TabPosition SettingsDlg::GetTabPosition() const {
   return m_tabPositions[index];
 }
 
-TabStyle SettingsDlg::GetTabStyle() const {
-  // The order of the items is set in OnDialogInit(): Browser, then Pills.
-  return m_choiceTabStyle->GetSelection() == 1 ? TabStyle::Pills
-                                               : TabStyle::Browser;
-}
-
 void SettingsDlg::OnBackgroundColour(wxColourPickerEvent &event) {
   m_theme.bg = event.GetColour();
   Preview();
@@ -226,10 +220,6 @@ void SettingsDlg::OnDialogInit(wxInitDialogEvent &event) {
   m_choiceTabPosition->SetSelection(
       it != m_tabPositions.end() ? static_cast<int>(it - m_tabPositions.begin())
                                  : 0);
-
-  // The items are Browser, then Pills (see GetTabStyle()).
-  m_choiceTabStyle->SetSelection(m_config.GetTabStyle() == TabStyle::Pills ? 1
-                                                                           : 0);
 
   m_colourPickerBg->SetColour(m_theme.bg);
   m_colourPickerFg->SetColour(m_theme.fg);

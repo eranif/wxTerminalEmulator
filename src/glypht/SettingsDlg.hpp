@@ -27,8 +27,6 @@ public:
   /// The key of the tab outline colour (see AppConfig::GetTabOutlineColours()).
   wxString GetTabOutlineColour() const;
   TabPosition GetTabPosition() const;
-  /// The look of the tabs picked in the dialog (Browser or Pills).
-  TabStyle GetTabStyle() const;
   wxFont GetFont() const { return m_fontPickerFont->GetSelectedFont(); }
   /// The shell executable chosen in the dialog, or empty for the default shell.
   wxString GetShellExecutable() const {

@@ -16,9 +16,6 @@ struct TabOutlineColour {
 /// Where the tabs are: above or below the terminal.
 enum class TabPosition { Top, Bottom };
 
-/// The look of the tabs (see GlyphTabPainter::Style).
-enum class TabStyle { Browser, Pills };
-
 /// The height of the tabs: the room above and below the label.
 enum class TabSize { Tiny, Small, Medium, Tall };
 
@@ -92,13 +89,6 @@ struct AppConfig {
   static wxString TabPositionToString(TabPosition position);
   static TabPosition TabPositionFromString(const wxString &value);
 
-  void SetTabStyle(TabStyle style) { tabStyle = style; }
-  TabStyle GetTabStyle() const { return tabStyle; }
-  /// The value of @p style in config.ini, and back. An unknown value is
-  /// Browser.
-  static wxString TabStyleToString(TabStyle style);
-  static TabStyle TabStyleFromString(const wxString &value);
-
   void SetTabSize(TabSize size) { tabSize = size; }
   TabSize GetTabSize() const { return tabSize; }
   /// The value of @p size in config.ini, and back. An unknown value is
@@ -141,7 +131,6 @@ private:
   bool blockCursor{true};
   wxString tabOutlineColour{"default"};
   TabPosition tabPosition{TabPosition::Top};
-  TabStyle tabStyle{TabStyle::Browser};
   TabSize tabSize{TabSize::Medium};
   wxString shellExecutable;
   wxString shellArgs;

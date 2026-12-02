@@ -86,9 +86,12 @@ struct GlyphTabInfo {
  * @brief What GlyphTabPainter needs to draw and measure the header of a group
  *        of tabs.
  *
- * The header is a small pill with the colour of the group. The bar shows it only
- * for a collapsed group: a group that is open has no header, only the line of its
- * colour under its tabs (see GlyphTabPainter::DrawGroupLine()).
+ * The header has the colour of the group (see
+ * GlyphTabPainter::DrawGroupHeader()): a full row in a vertical bar, a small
+ * tab in a horizontal one. A vertical bar shows it for every group. A
+ * horizontal bar shows it only for a collapsed group: a group that is open has
+ * no header there, only the line of its colour under its tabs (see
+ * GlyphTabPainter::DrawGroupLine()).
  */
 struct GlyphGroupInfo {
   wxString name;
@@ -102,7 +105,7 @@ struct GlyphGroupInfo {
   bool locked{false};
   // The header is under the mouse.
   bool hover{false};
-  // The row of the header, and where the pill was drawn in it. Only the pill
+  // The row of the header, and the part of it that was drawn. Only that part
   // reacts to the mouse (see GlyphTabBar::GroupAt()).
   wxRect rect;
   wxRect chip;
@@ -111,18 +114,13 @@ struct GlyphGroupInfo {
 /**
  * @brief Draws tabs with the colours of the terminal theme.
  *
- * There are two looks (see Style). With both, the other tabs have no
- * background and dimmed text, a tab under the mouse is highlighted, and the
- * close button is shown on the current tab and on the tab under the mouse.
- *
- * - Browser: the current tab has the terminal background, rounded corners and
- *   an outline on the outer sides, so it looks like a part of the terminal
- *   next to it and still stands out from the bar.
- * - Pills: each tab is a small rounded rectangle with a gap between them, and
- *   the current one is outlined (see SetOutlineColour()).
- *
- * The colours are the same in both styles: the bar, the current tab and the
- * hovered tab (see SetBarColour()). Only the shape and the outline differ.
+ * The tabs look like the tabs of a browser. The current tab has the terminal
+ * background, rounded corners and an outline on the outer sides, so it looks
+ * like a part of the terminal next to it and still stands out from the bar.
+ * The other tabs have no background and dimmed text, a tab under the mouse is
+ * highlighted, and the close button is shown on the current tab and on the tab
+ * under the mouse. The header of a group has the colour of the group: a full
+ * row in a vertical bar, a small tab of the same shape in a horizontal one.
  *
  * The painter draws the tabs of a GlyphTabBar. With wxWidgets 3.3 and later,
  * GlyphTabArt uses it to draw the tabs of a wxAuiNotebook. The shapes are
@@ -133,10 +131,7 @@ struct GlyphGroupInfo {
  */
 class GlyphTabPainter {
 public:
-  enum class Style { Browser, Pills };
-
-  explicit GlyphTabPainter(const wxTerminalTheme &theme,
-                           Style style = Style::Pills);
+  explicit GlyphTabPainter(const wxTerminalTheme &theme);
   ~GlyphTabPainter() = default;
   GlyphTabPainter(const GlyphTabPainter &other) = default;
   GlyphTabPainter &operator=(const GlyphTabPainter &other) = default;
@@ -157,9 +152,8 @@ public:
   void SetActiveColour(const wxColour &colour);
   const wxColour &GetActiveColour() const { return m_fgActive; }
   const wxColour &GetDimmedColour() const { return m_fgDimmed; }
-  // The outline of the current tab: all around a pill, and on the outer sides
-  // of a Browser tab. The default (an invalid colour) is the colour of the tab
-  // itself: no outline is seen.
+  // The outline of the current tab, on its outer sides. The default (an
+  // invalid colour) is the colour of the tab itself: no outline is seen.
   void SetOutlineColour(const wxColour &colour) { m_outline = colour; }
   // The colour behind the tabs. The hover colour is derived from it; the
   // current tab stays the terminal background.
@@ -170,8 +164,6 @@ public:
   // tab bar (see its constructor) sets it on its painter.
   void SetTransparentBar(bool transparent) { m_transparentBar = transparent; }
   bool IsTransparentBar() const { return m_transparentBar; }
-
-  Style GetStyle() const { return m_style; }
 
   // Keep the height of an icon of @p size DIPs in every tab, also in tabs
   // without one, so a tab does not get higher when an icon is added (for
@@ -209,10 +201,20 @@ public:
   // while the mouse is on it.
   void DrawDropDownButton(wxDC &dc, wxWindow *wnd, const wxRect &rect,
                           bool hot);
-  // The header of a group: a chip with the colour, the icon and the name of
-  // the group, in the place of a tab. Sets group.rect.
+  // The header of a group, in the row @p row: filled with the colour of the
+  // group and with an outline of it, with a minus (open) or a plus (collapsed)
+  // and the name in a smaller font, in a colour that can be read on it. It is
+  // as high as a line of that font plus 3 DIPs above and below
+  // (GetGroupHeaderHeight()). A click on it collapses or opens the group. Sets
+  // group.rect (@p row) and group.chip (the part that is drawn).
+  //
+  // In a vertical bar every group has one, in the row before its first tab: a
+  // plain rectangle, the whole row. In a horizontal bar only a collapsed group
+  // has one: a small tab as wide as its content (GetGroupHeaderWidth()), with
+  // rounded corners on the outer side, on the side @p inner of the row, next
+  // to the pages.
   void DrawGroupHeader(wxDC &dc, wxWindow *wnd, GlyphGroupInfo &group,
-                       const wxRect &rect, wxDirection inner);
+                       const wxRect &row, wxDirection inner);
   // The line of the colour of a group (see GetGroupColour()) along the side of
   // the bar that is next to the pages. The line is over the tabs of the group.
   // A collapsed group has no line. Draw it after the tabs, or what a tab draws
@@ -220,10 +222,12 @@ public:
   // take.
   void DrawGroupLine(wxDC &dc, wxWindow *wnd, const wxRect &span,
                      const wxColour &colour, wxDirection inner);
-  // The size of the header of a group in a horizontal bar.
-  wxSize GetGroupHeaderSize(wxWindow *wnd, const GlyphGroupInfo &group);
-  // The height of the header of a group in a vertical bar.
-  int GetVerticalGroupHeaderHeight(wxWindow *wnd, const GlyphGroupInfo &group);
+  // The height of the header of a group (see DrawGroupHeader()): the row in a
+  // vertical bar, the small tab in a horizontal one.
+  int GetGroupHeaderHeight(wxWindow *wnd);
+  // The width of the header of a collapsed group in a horizontal bar, with the
+  // gaps at both ends (see DrawGroupHeader()).
+  int GetGroupHeaderWidth(wxWindow *wnd, const GlyphGroupInfo &group);
   // The size of a tab in a horizontal bar.
   wxSize GetTabSize(wxWindow *wnd, const GlyphTabInfo &tab);
   // The height of a row of a vertical tab bar.
@@ -234,8 +238,8 @@ private:
   // the terminal.
   wxRect GetShapeRect(wxWindow *wnd, const wxRect &rect,
                       wxDirection inner) const;
-  // The background of a tab: a pill, or a browser tab that goes into the
-  // terminal on the side @p inner.
+  // The background of a tab: a browser tab that goes into the terminal on the
+  // side @p inner.
   void DrawShape(wxDC &dc, wxWindow *wnd, const GlyphTabInfo &tab,
                  const wxRect &shape, wxDirection inner) const;
   // The icon, the label and the buttons of a tab inside @p shape.
@@ -259,9 +263,16 @@ private:
   // The width of a line (a pen, an outline, a strip): @p dips with
   // GlyphFromDIP(), and at least @p least pixels, so it is never 0.
   static int LineWidth(const wxWindow *wnd, int dips = 1, int least = 1);
-  // The size of the plus on the header of a group, in logical pixels. It comes
-  // from the line height of the tab font.
-  int IndicatorSize(wxWindow *wnd) const;
+  // The font of the name on the header of a group: smaller than the tab font.
+  wxFont HeaderFont() const;
+  // The height of a line of HeaderFont().
+  int HeaderLineHeight(wxWindow *wnd) const;
+  // The height of the small tab of the header of a group, without the gaps
+  // around it.
+  int HeaderTabHeight(wxWindow *wnd) const;
+  // The size of the plus or the minus on the header of a group, in logical
+  // pixels: 3/4 of HeaderLineHeight(), and at least 8 DIPs.
+  int HeaderIndicatorSize(wxWindow *wnd) const;
   // The plus (or the minus) as a bitmap of @p size logical pixels, drawn from
   // an SVG that is made in memory. It has the content scale factor of @p wnd,
   // so it is sharp on Retina screens. It is empty without SVG support.
@@ -282,7 +293,6 @@ private:
   // The size of the icon, the label and the buttons, without the padding.
   wxSize GetContentSize(wxWindow *wnd, const GlyphTabInfo &tab) const;
 
-  Style m_style;
   int m_reservedIconSize{0};
   std::optional<int> m_paddingY{std::nullopt}; // See SetPaddingY().
   bool m_transparentBar{false}; // See SetTransparentBar().

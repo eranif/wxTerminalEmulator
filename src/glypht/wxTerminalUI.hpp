@@ -61,8 +61,6 @@ protected:
     wxTextCtrl* m_textCtrlTitle;
     wxStaticText* m_staticText199;
     wxChoice* m_choiceTabPosition;
-    wxStaticText* m_staticText201;
-    wxChoice* m_choiceTabStyle;
     wxStaticText* m_staticText203;
     wxChoice* m_choiceOutlineColour;
     wxCheckBox* m_checkBoxCloseButton;
@@ -125,8 +123,6 @@ public:
     wxTextCtrl* GetTextCtrlTitle() { return m_textCtrlTitle; }
     wxStaticText* GetStaticText199() { return m_staticText199; }
     wxChoice* GetChoiceTabPosition() { return m_choiceTabPosition; }
-    wxStaticText* GetStaticText201() { return m_staticText201; }
-    wxChoice* GetChoiceTabStyle() { return m_choiceTabStyle; }
     wxStaticText* GetStaticText203() { return m_staticText203; }
     wxChoice* GetChoiceOutlineColour() { return m_choiceOutlineColour; }
     wxCheckBox* GetCheckBoxCloseButton() { return m_checkBoxCloseButton; }

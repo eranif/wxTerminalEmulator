@@ -711,19 +711,22 @@ void GlyphTabBar::LayoutTabs() {
     const Tab &tab = m_tabs[i];
     if (tab.group != previousGroup) {
       previousGroup = tab.group;
-      // Only a collapsed group has a header: it is what opens the group again.
-      // The tabs of an open group show it with the line under them.
+      // A collapsed group has a header: it is what opens the group again. In
+      // a horizontal bar an open group has none: the line under its tabs shows
+      // it. In a vertical bar every group has a header, a row with its name
+      // (a plus when it is collapsed, a minus when it is open), so two
+      // groups next to each other can be told apart; a click on it collapses
+      // or opens the group.
       if (const Group *group = m_groupsShown ? FindGroup(tab.group) : nullptr;
-          group && group->info.collapsed) {
+          group && (group->info.collapsed || vertical)) {
         Item header;
         header.header = true;
         header.index = group->id;
         header.firstTab = static_cast<int>(i);
         m_items.push_back(header);
         sizes.push_back(
-            vertical
-                ? m_painter->GetVerticalGroupHeaderHeight(this, group->info)
-                : m_painter->GetGroupHeaderSize(this, group->info).x);
+            vertical ? m_painter->GetGroupHeaderHeight(this)
+                     : m_painter->GetGroupHeaderWidth(this, group->info));
       }
     }
     if (IsTabVisible(i)) {
@@ -907,18 +910,19 @@ void GlyphTabBar::OnPaint(wxPaintEvent &WXUNUSED(event)) {
     group.info.hover = group.id == m_hoverGroup;
     group.info.locked = IsSelectedInGroup(group.id);
     const wxRect rect = group.info.rect;
-    if (rect.Intersects(client)) {
-      m_painter->DrawGroupHeader(dc, this, group.info, rect, inner);
+    if (!rect.Intersects(client)) {
+      continue;
     }
+    // A full row in a vertical bar, a small tab in a horizontal one. A
+    // horizontal bar gives only a collapsed group a header (see LayoutTabs()).
+    m_painter->DrawGroupHeader(dc, this, group.info, rect, inner);
   }
 
-  // The line of each open group is along its tabs. A collapsed group has only
-  // its pill, and no line. It is drawn after the tabs, or the hover and the
-  // current tab would cover it. In the Browser style the current tab of the
-  // group has no line: it has the colour of the group as its outline. A pill
-  // has the line under it too.
-  const bool skipCurrent =
-      m_painter->GetStyle() != GlyphTabPainter::Style::Pills;
+  // The line of each open group is along its tabs (and its header in a
+  // vertical bar). A collapsed group has only its header, and no line. It is
+  // drawn after the tabs, or the hover and the current tab would cover it. The
+  // current tab of the group has no line: it has the colour of the group as
+  // its outline.
   const auto drawLine = [&](const Group &group, int start, int end) {
     if (end <= start) {
       return;
@@ -936,7 +940,7 @@ void GlyphTabBar::OnPaint(wxPaintEvent &WXUNUSED(event)) {
     }
     int skipStart = 0;
     int skipEnd = 0;
-    if (skipCurrent && m_selection >= 0 &&
+    if (m_selection >= 0 &&
         m_selection < static_cast<int>(m_tabs.size()) &&
         m_tabs[static_cast<size_t>(m_selection)].group == group.id) {
       const wxRect &rect = m_tabs[static_cast<size_t>(m_selection)].info.rect;
@@ -1061,9 +1065,21 @@ bool GlyphTabBar::UpdateHover(const wxPoint &pt) {
                   : wxString(wxS("Collapse the group"));
       }
       SetToolTip(tip);
-    } else if (const Group *group = FindGroup(hoverGroup);
-               group && !group->info.name.empty()) {
-      SetToolTip(group->info.name);
+    } else if (const Group *group = FindGroup(hoverGroup)) {
+      // The header of an open group collapses it, unless the group has the
+      // current tab.
+      wxString tip = group->info.name;
+      if (!group->info.collapsed && !IsSelectedInGroup(group->id)) {
+        tip = group->info.name.empty()
+                  ? wxString(wxS("Collapse the group"))
+                  : wxString::Format(wxS("Collapse the group '%s'"),
+                                     group->info.name);
+      }
+      if (tip.empty()) {
+        UnsetToolTip();
+      } else {
+        SetToolTip(tip);
+      }
     } else {
       UnsetToolTip();
     }
@@ -1128,10 +1144,15 @@ void GlyphTabBar::OnMotion(wxMouseEvent &event) {
     return;
   }
 
-  // The hand is on what a click opens: the header of a collapsed group.
-  SetCursor(IsOnResizeEdge(pt)        ? wxCursor(wxCURSOR_SIZEWE)
-            : GroupAt(pt) != kNoGroup ? wxCursor(wxCURSOR_HAND)
-                                      : wxNullCursor);
+  // The hand is on what a click changes: the header of a collapsed group, or
+  // the header of an open group that can be collapsed.
+  const int groupAt = GroupAt(pt);
+  const bool groupClick =
+      groupAt != kNoGroup &&
+      (IsGroupCollapsed(groupAt) || !IsSelectedInGroup(groupAt));
+  SetCursor(IsOnResizeEdge(pt) ? wxCursor(wxCURSOR_SIZEWE)
+            : groupClick       ? wxCursor(wxCURSOR_HAND)
+                               : wxNullCursor);
   if (UpdateHover(pt)) {
     Refresh();
   }

@@ -132,13 +132,15 @@ public:
   // ------
   //
   // A group has a name, a colour and tabs that are always next to each other.
-  // A group without tabs is removed. An open group takes no room of its own:
-  // a line of its colour runs under its tabs (the name is in the tooltip of
-  // the tabs). The tab under the mouse has a button (a minus)
-  // that collapses the group. A collapsed group shows only
-  // its header, a chip with the name and the colour, and a click on it opens the
-  // group. A group with the selected tab is never collapsed, and its tabs have
-  // no button: it is opened when it gets the selection.
+  // A group without tabs is removed. In a horizontal bar an open group takes
+  // no room of its own: a line of its colour runs under its tabs (the name is
+  // in the tooltip of the tabs). In a vertical bar every group has a header
+  // before its tabs, and a click on it collapses or opens the group. The tab
+  // under the mouse has a button (a minus) that collapses the group. A
+  // collapsed group shows only its header, with the colour and the name (and a
+  // plus), and a click on it opens the group. A group with the
+  // selected tab is never collapsed, and its tabs have no button: it is opened
+  // when it gets the selection.
 
   // Make a group with the tab @p index in it. Returns the id of the group.
   int AddTabToNewGroup(size_t index, const wxString &name,

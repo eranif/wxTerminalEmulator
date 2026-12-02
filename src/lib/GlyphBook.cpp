@@ -121,11 +121,9 @@ bool GlyphBook::Create(wxWindow *parent, wxWindowID id, const wxPoint &pos,
 // ----------
 
 void GlyphBook::SetTheme(const wxTerminalTheme &theme, const wxColour &outline,
-                         GlyphTabPainter::Style style,
                          const wxColour &barColour) {
   m_theme = theme;
   m_outline = outline;
-  m_tabStyle = style;
   m_barColour = barColour;
   m_themed = true;
   RebuildPainter();
@@ -139,12 +137,12 @@ void GlyphBook::SetTabPaddingY(std::optional<int> dip) {
 }
 
 void GlyphBook::RebuildPainter() {
-  auto painter = std::make_unique<GlyphTabPainter>(m_theme, m_tabStyle);
+  auto painter = std::make_unique<GlyphTabPainter>(m_theme);
   painter->SetPaddingY(m_tabPaddingY);
   if (m_outline.IsOk()) {
     painter->SetOutlineColour(m_outline);
   }
-  // Both styles: the bar is the button face, unless a colour is given.
+  // The bar is the button face, unless a colour is given.
   painter->SetBarColour(
       m_barColour.IsOk() ? m_barColour
                          : wxSystemSettings::GetColour(wxSYS_COLOUR_BTNFACE));

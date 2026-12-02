@@ -145,14 +145,12 @@ public:
 
   // Paint the tabs with the colours of @p theme. @p outline is the outline of
   // the current tab (the default is the colour of the tab itself: no outline).
-  // @p barColour is
-  // the colour behind the tabs. By default it is the system button face
-  // (wxSYS_COLOUR_BTNFACE) in both styles. The current tab and the hovered tab
-  // use the theme colours in both styles. Call it again after a theme change.
-  // Until the first call the tabs use the dark theme.
+  // @p barColour is the colour behind the tabs. By default it is the system
+  // button face (wxSYS_COLOUR_BTNFACE). The current tab and the hovered tab use
+  // the theme colours. Call it again after a theme change. Until the first
+  // call the tabs use the dark theme.
   void SetTheme(const wxTerminalTheme &theme,
                 const wxColour &outline = wxNullColour,
-                GlyphTabPainter::Style style = GlyphTabPainter::Style::Pills,
                 const wxColour &barColour = wxNullColour);
   // Paint the tabs with @p painter. The book takes it.
   void SetPainter(GlyphTabPainter *painter);
@@ -198,12 +196,15 @@ public:
   //
   // A group is a header with a name, a colour and an optional icon, and the
   // tabs after it. The tabs of a group are always next to each other. A
-  // collapsed group shows only its header. A group with the selected page is
-  // never collapsed: it is opened when it gets the selection. The book shows
-  // no menu for the groups: the application handles the context menu events
-  // and calls these functions. The user can collapse a group with a click on
-  // its header, and can drag a tab into a group or out of it
-  // (wxEVT_GLYPHBOOK_GROUP_CHANGED).
+  // collapsed group shows only its header, with the colour and the name (a
+  // small tab, or a full row with the tabs on the left or the right). With the
+  // tabs on the left or the right, an open group has it too, before its tabs;
+  // a click on it collapses or opens the group. A group with
+  // the selected page is never collapsed: it is opened when it gets the
+  // selection. The book shows no menu for the groups: the application handles
+  // the context menu events and calls these functions. The user can collapse a
+  // group with a click on its header, and can drag a tab into a group or out
+  // of it (wxEVT_GLYPHBOOK_GROUP_CHANGED).
 
   // Make a group with the page in it. Returns the id of the group.
   int AddPageToNewGroup(size_t page, const wxString &name,
@@ -348,7 +349,6 @@ private:
   // colours change. Not used after SetPainter().
   wxTerminalTheme m_theme;
   wxColour m_outline;
-  GlyphTabPainter::Style m_tabStyle{GlyphTabPainter::Style::Pills};
   wxColour m_barColour;
   bool m_themed{false};
   std::optional<int> m_tabPaddingY{std::nullopt};
