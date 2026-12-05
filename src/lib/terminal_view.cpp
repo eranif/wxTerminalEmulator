@@ -28,6 +28,7 @@
 #include <wx/graphics.h>
 #include <wx/menu.h>
 #include <wx/msgdlg.h>
+#include <wx/region.h>
 #include <wx/settings.h>
 #include <wx/window.h>
 #include <wx/xrc/xmlres.h>
@@ -1403,6 +1404,14 @@ std::size_t wxTerminalViewCtrl::GetLastLine() const {
 
 void wxTerminalViewCtrl::SetTheme(const wxTerminalTheme &theme) {
   m_core.SetTheme(theme);
+  std::erase_if(m_imageBitmaps, [](const auto &entry) {
+    const auto image = entry.second.image.lock();
+    return !image || image->format <= 16;
+  });
+#if USE_OPENGL
+  m_glRenderer.InvalidateIndexedImages();
+#endif
+  InvalidateRenderCache();
   ApplyProgressBarColours();
   UpdateFontCache();
   m_charH = m_charW = 0; // This needs to be recalculated based on the new font.
@@ -2085,6 +2094,15 @@ void wxTerminalViewCtrl::OnPaint(wxPaintEvent &) {
 #endif
 }
 
+bool wxTerminalViewCtrl::PaintedImage::Matches(
+    const terminal::KittyDraw &draw) const {
+  return image.lock() == draw.image && z == draw.z &&
+         destination.GetPosition() == draw.destination.GetPosition() &&
+         destination.HaveEqualSize(draw.destination) &&
+         source.GetPosition() == draw.source.GetPosition() &&
+         source.HaveEqualSize(draw.source);
+}
+
 void wxTerminalViewCtrl::OnPaintDC() {
   // For logging purposes
   LogFunction function_logger{"TerminalView::OnPaint",
@@ -2155,6 +2173,14 @@ void wxTerminalViewCtrl::OnPaintDC() {
   auto viewArea = m_core.GetViewArea();
   const int rowCount = static_cast<int>(viewArea.size());
   const auto graphics = m_core.GetVisibleGraphics();
+  const bool graphicsChanged = !std::equal(
+      m_lastGraphics.begin(), m_lastGraphics.end(), graphics.begin(),
+      graphics.end(), [](const PaintedImage &old, const auto &draw) {
+        return old.Matches(draw);
+      });
+  std::erase_if(m_imageBitmaps, [](const auto &entry) {
+    return entry.second.image.expired();
+  });
 
   // Compute the cursor's screen row up front: both the current and previous
   // cursor rows are always re-rendered so the block caret is correctly erased
@@ -2172,8 +2198,7 @@ void wxTerminalViewCtrl::OnPaintDC() {
 
   // A full redraw is required when the cache is stale or its shape no longer
   // matches the view (e.g. the number of visible rows changed).
-  const bool fullRedraw = sizeChanged || !m_renderCacheValid ||
-                          m_graphicsPainted || !graphics.empty() ||
+  const bool fullRedraw = sizeChanged || !m_renderCacheValid || graphicsChanged ||
                           static_cast<int>(m_rowCache.size()) != rowCount;
   if (fullRedraw) {
     if (!cleared) {
@@ -2192,23 +2217,10 @@ void wxTerminalViewCtrl::OnPaintDC() {
   DrawStrip(dc, m_header, false);
   DrawStrip(dc, m_footer, true);
 
-  if (!graphics.empty()) {
-    DrawGraphicsDC(dc, graphics, -1);
-    dc.SetPen(*wxTRANSPARENT_PEN);
-    for (int row = 0; row < rowCount; ++row) {
-      for (const auto &cell : PrepareRowForDrawing(*viewArea[row], row).cells) {
-        if (!cell.attrs.defaultBackground || cell.attrs.bgColor != theme.bg) {
-          dc.SetBrush(wxBrush(cell.attrs.bgColor));
-          dc.DrawRectangle(cell.colIdx * m_charW, HeaderHeight() + row * m_charH,
-                           m_charW, m_charH);
-        }
-      }
-    }
-    DrawGraphicsDC(dc, graphics, 0);
-  }
-
   const wxBrush bgBrush(theme.bg);
-  int y = HeaderHeight();
+  const int gridTop = HeaderHeight();
+  wxRegion dirtyRegion;
+  std::vector<int> dirtyRows;
   for (int rowIdx = 0; rowIdx < rowCount; ++rowIdx) {
     const auto &row = *viewArea[rowIdx];
     auto result = PrepareRowForDrawing(row, rowIdx);
@@ -2221,6 +2233,7 @@ void wxTerminalViewCtrl::OnPaintDC() {
         fullRedraw || forced || m_rowCache[rowIdx] != result.cells;
 
     if (dirty) {
+      const int y = gridTop + rowIdx * m_charH;
       if (!fullRedraw) {
         // Erase just this row strip before re-rendering it. (On a full redraw
         // the whole buffer was already cleared above.)
@@ -2228,16 +2241,37 @@ void wxTerminalViewCtrl::OnPaintDC() {
         dc.SetBrush(bgBrush);
         dc.DrawRectangle(0, y, clientSize.x, m_charH);
       }
-      if (graphics.empty())
+      if (graphics.empty()) {
         RenderRow(dc, y, rowIdx, row, paint_counters);
-      else
-        RenderRowNoGrouping(dc, y, rowIdx, row, paint_counters, false);
+      } else {
+        dirtyRows.push_back(rowIdx);
+        dirtyRegion.Union(0, y, clientSize.x, m_charH);
+      }
       m_rowCache[rowIdx] = std::move(result.cells);
       ++rows_redrawn;
     } else {
       ++rows_skipped;
     }
-    y += m_charH;
+  }
+
+  if (!dirtyRows.empty()) {
+    // Rebuild the image layers only where row backgrounds were erased.
+    DrawGraphicsDC(dc, graphics, -1, dirtyRegion);
+    dc.SetPen(*wxTRANSPARENT_PEN);
+    for (int row : dirtyRows) {
+      const int y = gridTop + row * m_charH;
+      for (const auto &cell : m_rowCache[row]) {
+        if (!cell.attrs.defaultBackground || cell.attrs.bgColor != theme.bg) {
+          dc.SetBrush(wxBrush(cell.attrs.bgColor));
+          dc.DrawRectangle(cell.colIdx * m_charW, y, m_charW, m_charH);
+        }
+      }
+    }
+    DrawGraphicsDC(dc, graphics, 0, dirtyRegion);
+    for (int row : dirtyRows)
+      RenderRowNoGrouping(dc, gridTop + row * m_charH, row, *viewArea[row],
+                          paint_counters, false);
+    DrawGraphicsDC(dc, graphics, 1, dirtyRegion);
   }
 
   TLOG_IF_DEBUG {
@@ -2248,8 +2282,6 @@ void wxTerminalViewCtrl::OnPaintDC() {
   }
 
   m_lastCursorScreenRow = cursorScreenRow;
-  if (!graphics.empty())
-    DrawGraphicsDC(dc, graphics, 1);
 
   // Draw cursor (block caret) — only if shell
   // viewport is visible
@@ -2308,26 +2340,37 @@ void wxTerminalViewCtrl::OnPaintDC() {
 
   // The buffer now holds the current frame; subsequent paints can reuse it.
   m_renderCacheValid = true;
-  m_graphicsPainted = !graphics.empty();
+  if (graphicsChanged) {
+    m_lastGraphics.clear();
+    for (const auto &draw : graphics)
+      m_lastGraphics.push_back(
+          {draw.image, draw.destination, draw.source, draw.z});
+  }
   dc.SelectObject(wxNullBitmap);
   paintDc.DrawBitmap(m_backingStore, 0, 0);
 }
 
 void wxTerminalViewCtrl::DrawGraphicsDC(
-    wxMemoryDC &dc, const std::vector<terminal::KittyDraw> &images, int layer) {
+    wxMemoryDC &dc, const std::vector<terminal::KittyDraw> &images, int layer,
+    const wxRegion &dirtyRegion) {
   if (std::none_of(images.begin(), images.end(),
                    [=](const auto &draw) { return GraphicsLayer(draw.z) == layer; }))
     return;
   std::unique_ptr<wxGraphicsContext> gc{wxGraphicsContext::Create(dc)};
   if (!gc)
     return;
-  std::unordered_map<const terminal::KittyImage *, wxGraphicsBitmap> bitmaps;
+  gc->Clip(dirtyRegion);
+  const auto bounds = dirtyRegion.GetBox();
   for (const auto &draw : images) {
     if (GraphicsLayer(draw.z) != layer)
       continue;
     const auto &image = *draw.image;
-    auto [it, inserted] = bitmaps.try_emplace(&image);
-    if (inserted) {
+    const auto &dst = draw.destination;
+    const double y = dst.m_y + HeaderHeight();
+    if (y >= bounds.y + bounds.height || y + dst.m_height <= bounds.y)
+      continue;
+    auto &cached = m_imageBitmaps[&image];
+    if (cached.bitmap.IsNull()) {
       const auto rgba = image.Rgba(m_core.GetTheme());
       wxImage pixels(image.width, image.height, false);
       if (!pixels.IsOk())
@@ -2339,18 +2382,16 @@ void wxTerminalViewCtrl::DrawGraphicsDC(
         std::copy_n(rgba.data() + i * 4, 3, rgb + i * 3);
         alpha[i] = rgba[i * 4 + 3];
       }
-      it->second = gc->CreateBitmapFromImage(pixels);
+      cached = {draw.image, gc->CreateBitmapFromImage(pixels)};
     }
-    if (it->second.IsNull())
+    if (cached.bitmap.IsNull())
       continue;
-    const auto &dst = draw.destination;
     const auto &src = draw.source;
-    const double y = dst.m_y + HeaderHeight();
     const double sx = dst.m_width / src.m_width;
     const double sy = dst.m_height / src.m_height;
     gc->PushState();
     gc->Clip(dst.m_x, y, dst.m_width, dst.m_height);
-    gc->DrawBitmap(it->second, dst.m_x - src.m_x * sx, y - src.m_y * sy,
+    gc->DrawBitmap(cached.bitmap, dst.m_x - src.m_x * sx, y - src.m_y * sy,
                    image.width * sx, image.height * sy);
     gc->PopState();
   }
@@ -2661,6 +2702,7 @@ void wxTerminalViewCtrl::SetCellSize(int width, int height) {
   }
   m_charW = width;
   m_charH = height;
+  InvalidateRenderCache();
   // SetTheme() resets the cell size to 0 for a new font, so the size event it
   // posts finds no cell size and changes nothing: resize the grid (and the
   // PTY) here, with the size the rows are drawn with. Nothing happens when the

@@ -205,6 +205,10 @@ void IcatStream() {
         std::string::npos);
   CHECK(s.Send("a=T,i=9,f=24,s=2,v=1,m=1;AAAA").empty());
   CHECK(s.Send("a=t;AAAA").find("EINVAL") != std::string::npos);
+  CHECK(s.Send("a=T,i=9,f=24,s=2,v=1,m=1;AAAA").empty());
+  CHECK(s.Send("a=T,i=10,f=24,s=1,v=1,C=1;/wAA") == Command("i=10;OK"));
+  CHECK(s.Send("a=p,i=9").find("ENOENT") != std::string::npos);
+  CHECK(s.Visible().size() == 2);
 }
 
 void ScrollAndErase() {
@@ -267,6 +271,159 @@ void LayerOrderAndClipping() {
   }
 }
 
+void TallImageAndCellResize() {
+  Session s;
+  CHECK(s.Send("a=T,i=1,s=1,v=1,r=10;AAAA/w==") == Command("i=1;OK"));
+  CHECK(s.core.ShellStart() == 7);
+  auto draws = s.Visible();
+  CHECK(draws.size() == 1);
+  if (draws.size() == 1) {
+    CHECK(draws[0].source.m_y + draws[0].source.m_height == 1);
+    CHECK(draws[0].destination.m_height == 48);
+  }
+  s.core.SetViewStart(0);
+  draws = s.Visible();
+  CHECK(draws.size() == 1);
+  if (draws.size() == 1) {
+    CHECK(draws[0].source.m_y == 0);
+    CHECK(draws[0].destination.m_height == 64);
+  }
+
+  s.core.Reset();
+  CHECK(s.Send("a=T,i=1,s=1,v=1,r=10,C=1;AAAA/w==") == Command("i=1;OK"));
+  CHECK(s.core.ShellStart() == 0);
+  CHECK(s.core.Cursor() == wxPoint(0, 0));
+  draws = s.Visible();
+  CHECK(draws.size() == 1);
+  if (draws.size() == 1)
+    CHECK(draws[0].destination.m_height == 64);
+
+  s.core.Reset();
+  CHECK(s.Send("a=T,i=2,f=24,s=2,v=32,C=1,X=2;" +
+               std::string(256, 'A')) == Command("i=2;OK"));
+  s.core.SetCellSize(4, 8);
+  draws = s.Visible();
+  CHECK(draws.size() == 1);
+  if (draws.size() == 1) {
+    CHECK(draws[0].source.m_height == 32);
+    CHECK(draws[0].destination.m_height == 16);
+    CHECK(draws[0].destination.m_width == 1);
+    CHECK(draws[0].destination.m_x == 1);
+  }
+}
+
+void ImageBelowScrollRegion() {
+  Session s;
+  s.core.PutData("\033[1;2r\033[4;1H");
+  CHECK(s.Send("a=T,i=1,s=1,v=1,r=100;AAAA/w==") == Command("i=1;OK"));
+  const auto draws = s.Visible();
+  CHECK(draws.size() == 1);
+  if (draws.size() == 1) {
+    CHECK(draws[0].destination.m_y == 48);
+    CHECK(draws[0].destination.m_height == 16);
+    CHECK(draws[0].source.m_y == 0);
+  }
+}
+
+void SharedRowEviction() {
+  Session s;
+  CHECK(s.Send("a=T,C=1,s=1,v=1,z=1;AAAA/w==").empty());
+  CHECK(s.Send("a=T,C=1,s=1,v=1,z=2;AAAA/w==").empty());
+  auto draws = s.Visible();
+  CHECK(draws.size() == 2);
+  if (draws.size() != 2)
+    return;
+  const std::weak_ptr<const terminal::KittyImage> first = draws[0].image;
+  const std::weak_ptr<const terminal::KittyImage> second = draws[1].image;
+  draws.clear();
+  s.core.PutData("\033[2;1H");
+  CHECK(s.Send("a=T,C=1,s=1,v=1,z=3;AAAA/w==").empty());
+
+  // Keep eight lines of scrollback. The ninth scroll drops the shared row
+  // while the next row and its placement remain available.
+  s.core.PutData("\033[4;1H" + std::string(9, '\n'));
+  CHECK(first.expired());
+  CHECK(second.expired());
+  s.core.SetViewStart(0);
+  draws = s.Visible();
+  CHECK(draws.size() == 1);
+  if (draws.size() == 1)
+    CHECK(draws[0].z == 3);
+}
+
+void PlacementLimit() {
+  Session s;
+  CHECK(s.Send("a=t,i=1,s=1,v=1;AAAA/w==") == Command("i=1;OK"));
+  for (unsigned p = 1; p <= 1025; ++p) {
+    const auto number = std::to_string(p);
+    CHECK(s.Send("a=p,i=1,C=1,p=" + number + ",z=" + number) ==
+          Command("i=1,p=" + number + ";OK"));
+  }
+  const auto draws = s.Visible();
+  CHECK(draws.size() == 1024);
+  if (!draws.empty()) {
+    CHECK(draws.front().z == 2);
+    CHECK(draws.back().z == 1025);
+  }
+}
+
+void ImageStorageLimit() {
+  Session s;
+  wxMemoryOutputStream compressed;
+  wxZlibOutputStream deflate(compressed);
+  const std::string row(4096, '\0');
+  for (int i = 0; i < 4096; ++i)
+    deflate.Write(row.data(), row.size());
+  CHECK(deflate.Close());
+  const auto base64 = wxBase64Encode(
+      compressed.GetOutputStreamBuffer()->GetBufferStart(),
+      compressed.GetSize()).ToStdString();
+  // Each image costs 64 MiB of the store's budget, including anonymous images.
+  const auto payload = ",f=8,s=4096,v=4096,o=z,C=1,c=1;" + base64;
+  CHECK(s.Send("a=T" + payload).empty());
+  CHECK(s.Visible().size() == 1);
+  auto draws = s.Visible();
+  if (draws.size() != 1)
+    return;
+  std::weak_ptr<const terminal::KittyImage> anonymous = draws[0].image;
+  draws.clear();
+  CHECK(s.Send("a=T,i=1" + payload) == Command("i=1;OK"));
+  CHECK(s.Send("a=t" + payload).empty());
+  CHECK(!anonymous.expired());
+  CHECK(s.Visible().size() == 2);
+  CHECK(s.Send("a=T,i=2" + payload) == Command("i=2;OK"));
+  CHECK(anonymous.expired());
+  CHECK(s.Visible().size() == 2);
+  CHECK(s.Send("a=T,i=3" + payload) == Command("i=3;OK"));
+  CHECK(s.Send("a=p,i=1").find("ENOENT") != std::string::npos);
+  CHECK(s.Visible().size() == 2);
+}
+
+void AnonymousImageLifetime() {
+  Session s;
+  CHECK(s.Send("a=T,C=1,s=1,v=1;AAAA/w==").empty());
+  auto draws = s.Visible();
+  CHECK(draws.size() == 1);
+  if (draws.size() != 1)
+    return;
+  std::weak_ptr<const terminal::KittyImage> image = draws[0].image;
+  draws.clear();
+  s.core.PutData("\033[2J");
+  CHECK(s.Visible().empty());
+  CHECK(image.expired());
+
+  CHECK(s.Send("a=T,C=1,s=1,v=1;AAAA/w==").empty());
+  draws = s.Visible();
+  CHECK(draws.size() == 1);
+  if (draws.size() != 1)
+    return;
+  image = draws[0].image;
+  draws.clear();
+  CHECK(s.Send("a=d").empty());
+  CHECK(s.Visible().empty());
+  CHECK(image.expired());
+}
+
 } // namespace
 
 int main() {
@@ -276,5 +433,11 @@ int main() {
   IcatStream();
   ScrollAndErase();
   LayerOrderAndClipping();
+  TallImageAndCellResize();
+  ImageBelowScrollRegion();
+  SharedRowEviction();
+  PlacementLimit();
+  ImageStorageLimit();
+  AnonymousImageLifetime();
   return failures ? 1 : 0;
 }

@@ -98,6 +98,8 @@ public:
   void DrawGlyphs();
   void DrawImage(const terminal::KittyDraw &image, int yOffset,
                  const wxTerminalTheme &theme);
+  // Drop palette-dependent textures next time the GL context is current.
+  void InvalidateIndexedImages() { m_indexedImagesInvalid = true; }
 
   /// Call after EndFrame(). When the atlas is full (some glyphs were not
   /// drawn), grow it, or clear it once it has its largest size (at most once
@@ -175,6 +177,7 @@ private:
     unsigned texture;
   };
   std::unordered_map<const terminal::KittyImage *, ImageTexture> m_imageTextures;
+  bool m_indexedImagesInvalid{false};
   std::size_t m_solidVertsHWM{0};
   std::size_t m_glyphVertsHWM{0};
 

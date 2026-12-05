@@ -595,12 +595,14 @@ std::uint64_t TerminalGLRenderer::MakeKey(char32_t ch, bool bold,
 
 void TerminalGLRenderer::BeginFrame(int logicalW, int logicalH, double scale,
                                     const wxColour &bg) {
-  std::erase_if(m_imageTextures, [](const auto &entry) {
-    if (!entry.second.image.expired())
+  std::erase_if(m_imageTextures, [this](const auto &entry) {
+    const auto image = entry.second.image.lock();
+    if (image && (!m_indexedImagesInvalid || image->format > 16))
       return false;
     glDeleteTextures(1, &entry.second.texture);
     return true;
   });
+  m_indexedImagesInvalid = false;
   m_scale = scale > 0 ? scale : 1.0;
   m_bgR = bg.Red() / 255.0f;
   m_bgG = bg.Green() / 255.0f;
@@ -1029,13 +1031,10 @@ void TerminalGLRenderer::EndFrame() {
 void TerminalGLRenderer::DrawImage(const terminal::KittyDraw &draw, int yOffset,
                                    const wxTerminalTheme &theme) {
   const auto &image = draw.image;
-  const bool indexed = image->format <= 16;
   unsigned texture = 0;
-  if (!indexed) {
-    const auto it = m_imageTextures.find(image.get());
-    if (it != m_imageTextures.end())
-      texture = it->second.texture;
-  }
+  const auto it = m_imageTextures.find(image.get());
+  if (it != m_imageTextures.end())
+    texture = it->second.texture;
   if (!texture) {
     auto rgba = image->Rgba(theme);
     for (std::size_t i = 0; i < rgba.size(); i += 4) {
@@ -1054,8 +1053,7 @@ void TerminalGLRenderer::DrawImage(const terminal::KittyDraw &draw, int yOffset,
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, image->width, image->height, 0,
                  GL_RGBA, GL_UNSIGNED_BYTE, rgba.data());
-    if (!indexed)
-      m_imageTextures.emplace(image.get(), ImageTexture{image, texture});
+    m_imageTextures.emplace(image.get(), ImageTexture{image, texture});
   }
   const auto &dst = draw.destination;
   const auto &src = draw.source;
@@ -1066,8 +1064,6 @@ void TerminalGLRenderer::DrawImage(const terminal::KittyDraw &draw, int yOffset,
            (src.m_x + src.m_width) / image->width,
            (src.m_y + src.m_height) / image->height, 1, 1, 1, 1);
   DrawQuads(quad, texture);
-  if (indexed)
-    glDeleteTextures(1, &texture);
 }
 
 #endif // USE_OPENGL

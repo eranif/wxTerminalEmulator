@@ -31,6 +31,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <unordered_map>
 #include <unordered_set>
 #include <wx/arrstr.h>
 #include <wx/sizer.h>
@@ -630,7 +631,8 @@ private:
                            const std::vector<terminal::Cell> &row,
                            PaintCounters &counters, bool drawBackgrounds = true);
   void DrawGraphicsDC(wxMemoryDC &dc,
-                      const std::vector<terminal::KittyDraw> &images, int layer);
+                      const std::vector<terminal::KittyDraw> &images, int layer,
+                      const wxRegion &dirtyRegion);
   void RenderRowWithGrouping(wxDC &dc, int y, int rowIdx,
                              const std::vector<terminal::Cell> &row,
                              PaintCounters &counters);
@@ -782,7 +784,8 @@ private:
              bold == other.bold && underline == other.underline &&
              isMouseSelected == other.isMouseSelected &&
              isClicked == other.isClicked &&
-             isApiSelected == other.isApiSelected;
+             isApiSelected == other.isApiSelected &&
+             defaultBackground == other.defaultBackground;
     }
 
     bool operator!=(const CellAttributes &other) const {
@@ -940,7 +943,20 @@ private:
   // When false the next paint redraws everything (e.g. after theme/font/size
   // changes or the very first paint).
   bool m_renderCacheValid{false};
-  bool m_graphicsPainted{false};
+  struct GraphicsBitmap {
+    std::weak_ptr<const terminal::KittyImage> image;
+    wxGraphicsBitmap bitmap;
+  };
+  std::unordered_map<const terminal::KittyImage *, GraphicsBitmap> m_imageBitmaps;
+  struct PaintedImage {
+    std::weak_ptr<const terminal::KittyImage> image;
+    wxRect2DDouble destination;
+    wxRect2DDouble source;
+    int z;
+
+    bool Matches(const terminal::KittyDraw &draw) const;
+  };
+  std::vector<PaintedImage> m_lastGraphics;
   // Screen row that held the cursor block on the previous paint, so it can be
   // force-redrawn to erase the old block when the cursor moves.
   int m_lastCursorScreenRow{-1};

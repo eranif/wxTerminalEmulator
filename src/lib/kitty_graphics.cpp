@@ -9,6 +9,7 @@
 #include <map>
 #include <optional>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <wx/base64.h>
 #include <wx/imagpng.h>
@@ -279,11 +280,10 @@ struct KittyGraphics::Placement {
   uint64_t serial{};
   std::shared_ptr<KittyImage> image;
   wxRect2DDouble source;
-  unsigned column{};
-  unsigned columns{}, rows{};
-  unsigned xOffset{}, yOffset{};
+  wxRect2DDouble cellRect;
   int z{};
   std::vector<uint64_t> tags;
+  std::size_t liveRows{};
 };
 
 KittyGraphics::KittyGraphics(tsm_screen *screen) : m_screen(screen) {
@@ -299,6 +299,7 @@ KittyGraphics::~KittyGraphics() = default;
 
 void KittyGraphics::Reset() {
   m_upload.reset();
+  m_rowIndex.clear();
   m_placements.clear();
   m_images.clear();
 }
@@ -318,27 +319,12 @@ KittyGraphics::Image *KittyGraphics::FindImage(uint32_t id, uint32_t number) {
 }
 
 wxRect2DDouble KittyGraphics::Destination(const Placement &p) const {
-  const double x = double(p.column) * m_cell.x +
-                   std::min<unsigned>(p.xOffset, m_cell.x - 1);
-  const double y = std::min<unsigned>(p.yOffset, m_cell.y - 1);
-  double scale = 1;
-  const double availableW =
-      double(p.columns) * m_cell.x - (x - double(p.column) * m_cell.x);
-  const double availableH = double(p.rows) * m_cell.y - y;
-  if (p.columns && p.rows)
-    scale = std::min(availableW / p.source.m_width,
-                     availableH / p.source.m_height);
-  else if (p.columns)
-    scale = availableW / p.source.m_width;
-  else if (p.rows)
-    scale = availableH / p.source.m_height;
-  return {x, y, p.source.m_width * scale, p.source.m_height * scale};
+  return {p.cellRect.m_x * m_cell.x, p.cellRect.m_y * m_cell.y,
+          p.cellRect.m_width * m_cell.x, p.cellRect.m_height * m_cell.y};
 }
 
 const char *KittyGraphics::CheckPlacement(const KittyImage &image,
-                                          const Command &cmd,
-                                          uint32_t imageId,
-                                          bool replacing) const {
+                                          const Command &cmd) const {
   if (cmd.Get('U') || cmd.Get('P') || cmd.Get('Q') || cmd.Get('C') > 1)
     return kUnsupported;
   if (cmd.Get('x') >= image.width || cmd.Get('y') >= image.height ||
@@ -346,22 +332,10 @@ const char *KittyGraphics::CheckPlacement(const KittyImage &image,
       cmd.Get('r') > kMaxCells || cmd.Get('X') >= unsigned(m_cell.x) ||
       cmd.Get('Y') >= unsigned(m_cell.y))
     return kInvalid;
-  if (m_placements.size() >= kMaxPlacements) {
-    const auto pid = cmd.Get('p');
-    if (!imageId ||
-        std::none_of(m_placements.begin(), m_placements.end(),
-                     [=](const Placement &old) {
-                       return old.imageId == imageId &&
-                              (replacing || (pid && old.id == pid));
-                     }))
-      return kNoSpace;
-  }
   return nullptr;
 }
 
-const char *KittyGraphics::Place(Image &image, const Command &cmd) {
-  if (const auto *error = CheckPlacement(*image.data, cmd, image.id, false))
-    return error;
+void KittyGraphics::Place(const Image &image, const Command &cmd) {
   const auto x = cmd.Get('x'), y = cmd.Get('y');
   const unsigned w = image.data->width, h = image.data->height;
   Placement p;
@@ -372,19 +346,31 @@ const char *KittyGraphics::Place(Image &image, const Command &cmd) {
   const auto cropW = cmd.Get('w'), cropH = cmd.Get('h');
   p.source = {double(x), double(y), double(cropW ? std::min(w - x, cropW) : w - x),
               double(cropH ? std::min(h - y, cropH) : h - y)};
-  p.column = std::min(tsm_screen_get_cursor_x(m_screen),
-                      tsm_screen_get_width(m_screen) - 1);
-  p.xOffset = cmd.Get('X');
-  p.yOffset = cmd.Get('Y');
-  p.columns = cmd.Get('c');
-  p.rows = cmd.Get('r');
+  const auto column = std::min(tsm_screen_get_cursor_x(m_screen),
+                               tsm_screen_get_width(m_screen) - 1);
+  const auto dx = cmd.Get('X'), dy = cmd.Get('Y');
+  const auto columns = cmd.Get('c'), rows = cmd.Get('r');
+  const double scaleX = (double(columns) * m_cell.x - dx) / p.source.m_width;
+  const double scaleY = (double(rows) * m_cell.y - dy) / p.source.m_height;
+  double scale = 1;
+  if (columns && rows)
+    scale = std::min(scaleX, scaleY);
+  else if (columns)
+    scale = scaleX;
+  else if (rows)
+    scale = scaleY;
+  const double cellWidth = p.source.m_width * scale / m_cell.x;
+  const double cellHeight = p.source.m_height * scale / m_cell.y;
+  p.cellRect = {column + double(dx) / m_cell.x, double(dy) / m_cell.y,
+                cellWidth, cellHeight};
   p.z = cmd.Z();
 
-  const auto rect = Destination(p);
-  const auto height = p.rows ? p.rows : static_cast<unsigned>(
-      std::ceil((rect.m_y + rect.m_height) / m_cell.y));
-  const auto width = p.columns ? p.columns : static_cast<unsigned>(
-      std::ceil((rect.m_x + rect.m_width) / m_cell.x)) - p.column;
+  const auto cellSpan = [](double cells) {
+    return static_cast<unsigned>(std::min<double>(kMaxCells, std::ceil(cells)));
+  };
+  const auto height = rows ? rows : cellSpan(p.cellRect.m_y + cellHeight);
+  const auto width =
+      columns ? columns : cellSpan(double(dx) / m_cell.x + cellWidth);
   const auto row = tsm_screen_get_cursor_y(m_screen);
   const auto screenHeight = tsm_screen_get_height(m_screen);
   auto previous = p.id ? std::find_if(m_placements.begin(), m_placements.end(),
@@ -394,57 +380,130 @@ const char *KittyGraphics::Place(Image &image, const Command &cmd) {
                                       })
                        : m_placements.end();
   if (previous != m_placements.end())
-    m_placements.erase(previous);
-  if (!cmd.Get('C')) {
+    RemovePlacement(previous);
+  const bool moveCursor = !cmd.Get('C');
+  const auto tagCount =
+      moveCursor ? height : std::min(height, screenHeight - row);
+  p.tags.reserve(tagCount);
+  const auto placement = m_placements.insert(m_placements.end(), std::move(p));
+  if (moveCursor) {
     // Make room as the image advances down the screen. At the bottom, each
     // advance scrolls the rows that already carry part of the image.
-    for (unsigned i = 0; i < std::min(height, screenHeight); ++i) {
-      p.tags.push_back(tsm_screen_tag_row(m_screen,
-                                         tsm_screen_get_cursor_y(m_screen)));
+    m_placing = &*placement;
+    for (unsigned i = 0; i < tagCount; ++i) {
+      const auto tag = tsm_screen_tag_row(m_screen,
+                                         tsm_screen_get_cursor_y(m_screen));
+      // Below the scroll region, moving down can leave us on the same row.
+      if (!placement->tags.empty() && tag == placement->tags.back())
+        break;
+      TagPlacementRow(placement, tag);
       tsm_screen_move_down(m_screen, 1, true);
     }
+    m_placing = nullptr;
     tsm_screen_move_right(m_screen, width);
   } else {
-    for (unsigned i = 0; i < std::min(height, screenHeight - row); ++i)
-      p.tags.push_back(tsm_screen_tag_row(m_screen, row + i));
+    for (unsigned i = 0; i < tagCount; ++i)
+      TagPlacementRow(placement, tsm_screen_tag_row(m_screen, row + i));
   }
-  if (std::any_of(p.tags.begin(), p.tags.end(), [](uint64_t tag) { return tag; }))
-    m_placements.push_back(std::move(p));
-  return nullptr;
+  if (!placement->liveRows)
+    m_placements.erase(placement);
+  else if (m_placements.size() > kMaxPlacements)
+    RemovePlacement(m_placements.begin());
+}
+
+void KittyGraphics::TagPlacementRow(Placements::iterator placement, uint64_t tag) {
+  if (tag) {
+    m_rowIndex.emplace(tag, RowReference{placement, placement->tags.size()});
+    ++placement->liveRows;
+  }
+  placement->tags.push_back(tag);
+}
+
+KittyGraphics::Placements::iterator
+KittyGraphics::RemovePlacement(Placements::iterator placement) {
+  for (const auto tag : placement->tags) {
+    if (!tag)
+      continue;
+    const auto [begin, end] = m_rowIndex.equal_range(tag);
+    const auto match = std::find_if(begin, end, [&](const auto &entry) {
+      return entry.second.placement == placement;
+    });
+    if (match != end)
+      m_rowIndex.erase(match);
+  }
+  return m_placements.erase(placement);
+}
+
+template <class Predicate>
+void KittyGraphics::RemovePlacementsIf(Predicate matches) {
+  for (auto it = m_placements.begin(); it != m_placements.end();) {
+    if (matches(*it))
+      it = RemovePlacement(it);
+    else
+      ++it;
+  }
 }
 
 void KittyGraphics::Erase(uint64_t tag) {
-  for (auto &p : m_placements)
-    std::replace(p.tags.begin(), p.tags.end(), tag, uint64_t{0});
-  std::erase_if(m_placements, [](const Placement &p) {
-    return std::none_of(p.tags.begin(), p.tags.end(),
-                        [](uint64_t tag) { return tag != 0; });
-  });
+  const auto [begin, end] = m_rowIndex.equal_range(tag);
+  for (auto it = begin; it != end; ++it) {
+    const auto [placement, index] = it->second;
+    placement->tags[index] = 0;
+    if (--placement->liveRows == 0 && &*placement != m_placing)
+      m_placements.erase(placement);
+  }
+  m_rowIndex.erase(begin, end);
 }
 
 bool KittyGraphics::MakeRoom(std::size_t bytes, uint32_t replacing) {
   std::size_t used = 0, count = 0;
   for (const auto &image : m_images) {
-    if (!replacing || image.id != replacing) {
+    if (image.id != replacing) {
       used += ImageBytes(*image.data);
       ++count;
     }
   }
+  // An anonymous image has only one placement and lives as long as it does.
+  for (const auto &p : m_placements) {
+    if (!p.imageId) {
+      used += ImageBytes(*p.image);
+      ++count;
+    }
+  }
+  if (used + bytes <= kStoreLimit && count < kMaxImages)
+    return true;
+
+  std::unordered_set<uint64_t> placed;
+  for (const auto &p : m_placements)
+    placed.insert(p.serial);
   while (used + bytes > kStoreLimit || count >= kMaxImages) {
-    // Prefer the oldest image that has no placements.
-    const auto unused = [&](const Image &image) {
-      return (!replacing || image.id != replacing) &&
-             std::none_of(m_placements.begin(), m_placements.end(),
-                          [&](const Placement &p) {
-                            return p.serial == image.serial;
-                          });
-    };
-    auto it = std::find_if(m_images.begin(), m_images.end(), unused);
-    if (it == m_images.end())
-      return false;
-    used -= ImageBytes(*it->data);
+    // Prefer unused images, then evict the oldest image and its placements.
+    auto image = std::find_if(m_images.begin(), m_images.end(),
+                              [&](const Image &i) {
+                                return i.id != replacing &&
+                                       !placed.contains(i.serial);
+                              });
+    if (image == m_images.end()) {
+      image = std::find_if(m_images.begin(), m_images.end(),
+                           [=](const Image &i) { return i.id != replacing; });
+      auto anonymous = std::find_if(m_placements.begin(), m_placements.end(),
+                                    [](const Placement &p) { return !p.imageId; });
+      if (anonymous != m_placements.end() &&
+          (image == m_images.end() || anonymous->serial < image->serial)) {
+        used -= ImageBytes(*anonymous->image);
+        --count;
+        RemovePlacement(anonymous);
+        continue;
+      }
+      if (image == m_images.end())
+        return false;
+      RemovePlacementsIf([&](const Placement &p) {
+        return p.serial == image->serial;
+      });
+    }
+    used -= ImageBytes(*image->data);
     --count;
-    m_images.erase(it);
+    m_images.erase(image);
   }
   return true;
 }
@@ -480,23 +539,27 @@ std::string KittyGraphics::Handle(std::string_view apc) {
     auto *image = FindImage(cmd.Get('i'), cmd.Get('I'));
     if (!image)
       return cmd.Reply(kMissing);
-    const auto *error = Place(*image, cmd);
-    return cmd.Reply(error ? error : "OK", image->id);
+    if (const auto *error = CheckPlacement(*image->data, cmd))
+      return cmd.Reply(error, image->id);
+    Place(*image, cmd);
+    return cmd.Reply("OK", image->id);
   }
   if (action != 't' && action != 'T' && action != 'q') {
     m_upload.reset();
     return cmd.Reply(kUnsupported);
   }
 
+  // A full header starts a new transfer if the previous one was interrupted.
+  if (m_upload &&
+      std::any_of(cmd.keys.begin(), cmd.keys.end(), [](const auto &key) {
+        return key.first != 'm' && key.first != 'q' && key.first != 'a';
+      }))
+    m_upload.reset();
   auto upload = std::move(m_upload);
   if (upload) {
     // icat repeats the action even though the first chunk sets it.
     if (cmd.keys.contains('a') &&
         action != upload->command.Char('a', 't'))
-      return upload->command.Reply(kInvalid);
-    if (std::any_of(cmd.keys.begin(), cmd.keys.end(), [](const auto &key) {
-          return key.first != 'm' && key.first != 'q' && key.first != 'a';
-        }))
       return upload->command.Reply(kInvalid);
     if (cmd.keys.contains('q'))
       upload->command.keys['q'] = cmd.Get('q') == 2 ? "2" :
@@ -560,6 +623,8 @@ std::string KittyGraphics::Handle(std::string_view apc) {
     return first.Reply("OK");
   auto id = first.Get('i');
   const auto number = first.Get('I');
+  if (firstAction == 't' && !id && !number)
+    return {};
   if (!id && number) {
     do {
       ++m_nextId;
@@ -567,21 +632,20 @@ std::string KittyGraphics::Handle(std::string_view apc) {
     id = m_nextId;
   }
   if (firstAction == 'T') {
-    if (const auto *error = CheckPlacement(*data, first, id, true))
+    if (const auto *error = CheckPlacement(*data, first))
       return first.Reply(error, id);
   }
   if (!MakeRoom(ImageBytes(*data), id))
     return first.Reply(kNoSpace, id);
   if (id) {
-    std::erase_if(m_placements, [=](const Placement &p) { return p.imageId == id; });
+    RemovePlacementsIf([=](const Placement &p) { return p.imageId == id; });
     std::erase_if(m_images, [=](const Image &image) { return image.id == id; });
   }
   Image image{id, number, ++m_nextSerial, std::move(data)};
-  if (firstAction == 'T') {
-    if (const auto *error = Place(image, first))
-      return first.Reply(error, id);
-  }
-  m_images.push_back(std::move(image));
+  if (firstAction == 'T')
+    Place(image, first);
+  if (id)
+    m_images.push_back(std::move(image));
   return first.Reply("OK", id);
 }
 
@@ -607,7 +671,7 @@ void KittyGraphics::Delete(const Command &cmd) {
     return mode == 'r' && imageId && imageId >= x && imageId <= y;
   };
   std::vector<uint64_t> removed;
-  std::erase_if(m_placements, [&](const Placement &p) {
+  RemovePlacementsIf([&](const Placement &p) {
     bool erase = false;
     const auto rect = Destination(p);
     auto atColumn = [&](unsigned column) {

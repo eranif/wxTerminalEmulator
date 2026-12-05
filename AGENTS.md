@@ -84,6 +84,7 @@ wxTerminalEmulator/
 | **wxTerminalViewCtrl** | `src/lib/terminal_view.h` | Embeddable terminal control |
 | **PtyBackend** | `src/lib/pty_backend.h` | Interface for platform PTY implementations |
 | **TerminalGLRenderer** | `src/lib/terminal_gl_renderer.h` | OpenGL renderer, only when `USE_OPENGL=1` |
+| **KittyGraphics** | `src/lib/kitty_graphics.h`, `src/lib/kitty_graphics.cpp` | Handles static inline images for both renderers. Protocol tests are in `tests/kitty_graphics_test.cpp` (`BUILD_TESTS=ON`) |
 | **GlyphTabPainter** | `src/lib/GlyphTabPainter.h` | Draws and measures tabs and group headers with the colours of a `wxTerminalTheme`, in one style (browser-like tabs; a group header is in the group colour: a full row in a vertical bar, a small tab in a horizontal one). Plain wxWidgets 3.2+, no AUI types. Used by `GlyphTabBar` |
 | **GlyphTabArt** | `src/lib/GlyphTabArt.h` | Thin adapter that gives `GlyphTabPainter` to a `wxAuiNotebook` as its tab art (wxWidgets 3.3+ only, needs `wxAuiTabArtBase`) |
 | **GlyphBook** | `src/lib/GlyphBook.h` | `wxBookCtrlBase` with tabs on any side (`wxAUI_NB_TOP/BOTTOM/LEFT/RIGHT`), wxWidgets 3.2+. Inside: a `GlyphTabBar` for the tabs and a `wxSimplebook` for the pages; it does not use `wxAuiNotebook`. Sends the standard `wxEVT_BOOKCTRL_PAGE_CHANGING/CHANGED` and its own `wxEVT_GLYPHBOOK_*` events (`GlyphBookEvent`: tab, group and mouse position) for closing a page, context menus and middle clicks on a tab, a group header or the bar, and group changes. It shows no menu: the application builds it. Groups of tabs, `SaveLayout()` / `RestoreLayout()` with `BookLayout`. GlyphT does not use it (see `TabBook` in `MainFrame.h`, a `wxAuiNotebook`) |
@@ -105,6 +106,10 @@ wxTerminalEmulator/
   renderer never reads libtsm state directly.
 - Do not add a hand-written escape parser to `TerminalCore`. Older versions had
   one; it is gone.
+- libtsm parses the APC sequences used for Kitty graphics. Image slices use
+  stable row tags from `tsm_screen_tag_row()`. A tag follows its row into
+  scrollback, and libtsm tells `KittyGraphics` when a tagged row is cleared
+  or dropped.
 
 ### Rendering Strategies
 
