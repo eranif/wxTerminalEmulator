@@ -255,6 +255,10 @@ bool TerminalCore::IsCursorKeyMode() const {
   return (flags & TSM_VTE_FLAG_CURSOR_KEY_MODE) != 0;
 }
 
+bool TerminalCore::IsWin32InputMode() const {
+  return (tsm_vte_get_flags(m_tsmVte) & TSM_VTE_FLAG_WIN32_INPUT_MODE) != 0;
+}
+
 const std::vector<Cell> &TerminalCore::BufferRow(std::size_t absRow) const {
   static const std::vector<Cell> empty;
   std::size_t sbSize = ShellStart();

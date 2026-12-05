@@ -3375,6 +3375,22 @@ void wxTerminalViewCtrl::OnCharHook(wxKeyEvent &evt) {
 
   if (key == WXK_RETURN || key == WXK_NUMPAD_ENTER) {
     if (evt.ShiftDown()) {
+#ifdef __WXMSW__
+      if (evt.GetModifiers() == wxMOD_SHIFT && m_core.IsWin32InputMode()) {
+        // The high word of the native key flags holds the scan code and the
+        // extended-key bit, which distinguishes the keypad Enter key.
+        const unsigned int keyFlags = evt.GetRawKeyFlags() >> 16;
+        const unsigned int scanCode = keyFlags & 0xff;
+        const unsigned int modifiers =
+            SHIFT_PRESSED | ((keyFlags & 0x100) ? ENHANCED_KEY : 0);
+        // ConPTY expects CSI Vk;Sc;Uc;Kd;Cs;Rc_. Send a press and release.
+        const std::string prefix = "\x1b[" + std::to_string(VK_RETURN) + ";" +
+                                   std::to_string(scanCode) + ";13;";
+        const std::string suffix = ";" + std::to_string(modifiers) + ";1_";
+        SendInput(prefix + "1" + suffix + prefix + "0" + suffix);
+        return;
+      }
+#endif
       SendInput("\n");
     } else {
       SendEnter();
