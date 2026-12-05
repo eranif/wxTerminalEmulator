@@ -100,6 +100,19 @@ TerminalCore::TerminalCore(std::size_t rows, std::size_t cols,
 #endif
 
   tsm_vte_new(&m_tsmVte, m_tsmScreen, TsmWriteCb, this, nullptr, nullptr);
+  m_graphics = std::make_unique<KittyGraphics>(m_tsmScreen);
+  tsm_vte_set_apc_cb(
+      m_tsmVte,
+      [](tsm_vte *, const char *bytes, size_t len, void *data) {
+        auto &self = *static_cast<TerminalCore *>(data);
+        auto reply = self.m_graphics->Handle(std::string_view(bytes, len));
+        if (!reply.empty() && self.m_responseCallback)
+          self.m_responseCallback(reply);
+      },
+      this);
+  tsm_vte_set_reset_cb(
+      m_tsmVte, [](void *data) { static_cast<KittyGraphics *>(data)->Reset(); },
+      m_graphics.get());
   tsm_vte_set_osc_cb(m_tsmVte, TsmOscCb, this);
   tsm_vte_set_bell_cb(m_tsmVte, TsmBellCb, this);
   // libtsm calls this for every change of the mouse settings. Only report when
@@ -125,8 +138,10 @@ TerminalCore::TerminalCore(std::size_t rows, std::size_t cols,
 TerminalCore::~TerminalCore() {
   if (m_tsmVte)
     tsm_vte_unref(m_tsmVte);
-  if (m_tsmScreen)
+  if (m_tsmScreen) {
+    tsm_screen_set_row_erase_cb(m_tsmScreen, nullptr, nullptr);
     tsm_screen_unref(m_tsmScreen);
+  }
 }
 
 void TerminalCore::SetTheme(const wxTerminalTheme &theme) {
@@ -342,6 +357,16 @@ void TerminalCore::SetViewportSize(std::size_t rows, std::size_t cols) {
   Resize(rows, cols);
 }
 
+void TerminalCore::SetCellSize(int width, int height) {
+  m_graphics->SetCellSize(width, height);
+  tsm_vte_set_cell_size(m_tsmVte, std::max(1, width), std::max(1, height));
+}
+
+std::vector<KittyDraw> TerminalCore::GetVisibleGraphics() const {
+  return m_graphics->Visible(static_cast<unsigned>(m_viewStart),
+                             static_cast<unsigned>(m_rows));
+}
+
 void TerminalCore::AppendLine(const std::string &line) {
   std::string data = line + "\n";
   PutData(data);
@@ -374,15 +399,6 @@ void TerminalCore::Reset() {
 void TerminalCore::PutData(const std::string &data) {
   TLOG_IF_TRACE { TLOG_TRACE() << "PutData len=" << data.size() << std::endl; }
 
-  // Handle ESC[3J (erase scrollback) which libtsm doesn't support
-  if (data.find("\033[3J") != std::string::npos) {
-    tsm_screen_clear_sb(m_tsmScreen);
-    m_sbCache.clear();
-    m_sbCacheStart = 0;
-    m_viewStart = 0;
-    m_followingBottom = true;
-  }
-
   unsigned int flagsBefore = tsm_screen_get_flags(m_tsmScreen);
   uint64_t evictedBefore = tsm_screen_sb_get_evict_count(m_tsmScreen);
   tsm_vte_input(m_tsmVte, data.c_str(), data.size());
@@ -414,6 +430,8 @@ void TerminalCore::PutData(const std::string &data) {
     m_viewStart = (m_viewStart > evicted)
                       ? m_viewStart - static_cast<std::size_t>(evicted)
                       : 0;
+    m_viewStart = std::min(m_viewStart, ShellStart());
+    m_followingBottom = m_viewStart == ShellStart();
   }
 
   RefreshScrollbackCache();

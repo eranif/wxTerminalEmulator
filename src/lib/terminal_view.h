@@ -602,7 +602,7 @@ private:
   void OnPaintGL();
   // Emit the geometry for a single screen row into the GL renderer.
   void RenderRowGL(int y, int rowIdx, const std::vector<terminal::Cell> &row,
-                   const wxColour &clearBg);
+                   const wxColour &clearBg, bool hasUnderlay);
   void PaintResizeOverlayGL();
   // Call after a GL frame: when the glyph atlas was full, paint again once it
   // has room.
@@ -628,7 +628,9 @@ private:
                  PaintCounters &counters);
   void RenderRowNoGrouping(wxDC &dc, int y, int rowIdx,
                            const std::vector<terminal::Cell> &row,
-                           PaintCounters &counters);
+                           PaintCounters &counters, bool drawBackgrounds = true);
+  void DrawGraphicsDC(wxMemoryDC &dc,
+                      const std::vector<terminal::KittyDraw> &images, int layer);
   void RenderRowWithGrouping(wxDC &dc, int y, int rowIdx,
                              const std::vector<terminal::Cell> &row,
                              PaintCounters &counters);
@@ -638,6 +640,7 @@ private:
   // Set the size of a cell, measured by a paint. When it changed (a new font,
   // a DPI change), the grid gets new rows and columns and the PTY is told.
   void SetCellSize(int width, int height);
+  void ResizePty();
   void OnCharHook(wxKeyEvent &evt);
   void OnKeyDown(wxKeyEvent &evt);
   /// Send characters that wxEVT_KEY_DOWN can not report, i.e. characters of a
@@ -772,6 +775,7 @@ private:
     bool isMouseSelected;
     bool isApiSelected;
     bool isClicked{false};
+    bool defaultBackground{true};
 
     bool operator==(const CellAttributes &other) const {
       return fgColor == other.fgColor && bgColor == other.bgColor &&
@@ -936,6 +940,7 @@ private:
   // When false the next paint redraws everything (e.g. after theme/font/size
   // changes or the very first paint).
   bool m_renderCacheValid{false};
+  bool m_graphicsPainted{false};
   // Screen row that held the cursor block on the previous paint, so it can be
   // force-redrawn to erase the old block when the cursor moves.
   int m_lastCursorScreenRow{-1};

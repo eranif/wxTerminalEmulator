@@ -68,6 +68,7 @@ endif()
 
 # Source files
 set(LIB_SOURCES
+    ${CMAKE_CURRENT_LIST_DIR}/src/lib/kitty_graphics.cpp
     ${CMAKE_CURRENT_LIST_DIR}/src/lib/terminal_core.cpp
     ${CMAKE_CURRENT_LIST_DIR}/src/lib/terminal_logger.cpp
     ${CMAKE_CURRENT_LIST_DIR}/src/lib/terminal_view.cpp
@@ -588,4 +589,7 @@ if(BUILD_TESTS)
   target_compile_features(layout_persistence_test PRIVATE cxx_std_20)
   enable_testing()
   add_test(NAME layout_persistence_test COMMAND layout_persistence_test)
+  add_executable(kitty_graphics_test tests/kitty_graphics_test.cpp)
+  target_link_libraries(kitty_graphics_test PRIVATE wxterminal_lib)
+  add_test(NAME kitty_graphics_test COMMAND kitty_graphics_test)
 endif()

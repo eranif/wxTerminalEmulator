@@ -75,6 +75,8 @@ enum parser_state {
 	STATE_DCS_PASS,		/* DCS data passthrough */
 	STATE_DCS_IGNORE,	/* DCS error; ignore this DCS sequence */
 	STATE_OSC_STRING,	/* parsing OCS sequence */
+	STATE_APC_STRING,	/* collecting APC data */
+	STATE_APC_ESC,		/* ESC inside APC, waiting for ST */
 	STATE_ST_IGNORE,	/* unimplemented seq; ignore until ST */
 	STATE_NUM
 };
@@ -173,6 +175,16 @@ struct tsm_vte {
 	void *osc_data;
 	unsigned int osc_len;
 	char osc_arg[OSC_MAX_LEN];
+
+	tsm_vte_apc_cb apc_cb;
+	void *apc_data;
+	size_t apc_len;
+	bool apc_invalid;
+	/* A Kitty graphics chunk is at most 4096 bytes, plus its header. */
+	char apc_arg[8192];
+	tsm_vte_reset_cb reset_cb;
+	void *reset_data;
+	unsigned int cell_width, cell_height;
 
 	tsm_vte_mouse_cb mouse_cb;
 	void *mouse_data;
@@ -585,6 +597,28 @@ void tsm_vte_set_osc_cb(struct tsm_vte *vte, tsm_vte_osc_cb osc_cb, void *osc_da
 }
 
 SHL_EXPORT
+void tsm_vte_set_apc_cb(struct tsm_vte *vte, tsm_vte_apc_cb cb, void *data)
+{
+	vte->apc_cb = cb;
+	vte->apc_data = data;
+}
+
+SHL_EXPORT
+void tsm_vte_set_reset_cb(struct tsm_vte *vte, tsm_vte_reset_cb cb, void *data)
+{
+	vte->reset_cb = cb;
+	vte->reset_data = data;
+}
+
+SHL_EXPORT
+void tsm_vte_set_cell_size(struct tsm_vte *vte, unsigned int width,
+			   unsigned int height)
+{
+	vte->cell_width = width;
+	vte->cell_height = height;
+}
+
+SHL_EXPORT
 void tsm_vte_set_mouse_cb(struct tsm_vte *vte, tsm_vte_mouse_cb mouse_cb, void *mouse_data)
 {
 	if (!vte)
@@ -982,6 +1016,8 @@ void tsm_vte_hard_reset(struct tsm_vte *vte)
 		return;
 
 	tsm_vte_reset(vte);
+	if (vte->reset_cb)
+		vte->reset_cb(vte->reset_data);
 	tsm_screen_erase_screen(vte->con, false);
 	tsm_screen_clear_sb(vte->con);
 	tsm_screen_move_to(vte->con, 0, 0);
@@ -2071,6 +2107,15 @@ static void csi_report_window_size(struct tsm_vte *vte)
 
 	w = tsm_screen_get_width(vte->con);
 	h = tsm_screen_get_height(vte->con);
+	if (vte->csi_argv[0] == 14) {
+		resp = 4;
+		w *= vte->cell_width;
+		h *= vte->cell_height;
+	} else if (vte->csi_argv[0] == 16) {
+		resp = 6;
+		w = vte->cell_width;
+		h = vte->cell_height;
+	}
 	len = snprintf(buf, sizeof(buf), "\e[%u;%u;%ut", resp,  h, w);
 	if (len >= sizeof(buf))
 		return;
@@ -2180,6 +2225,8 @@ static void do_csi(struct tsm_vte *vte, uint32_t data)
 							      protect);
 		else if (vte->csi_argv[0] == 2)
 			tsm_screen_erase_screen(vte->con, protect);
+		else if (vte->csi_argv[0] == 3 && !protect)
+			tsm_screen_clear_sb(vte->con);
 		else
 			llog_debug(vte, "unknown parameter to CSI-J: %d",
 				   vte->csi_argv[0]);
@@ -2328,7 +2375,8 @@ static void do_csi(struct tsm_vte *vte, uint32_t data)
 		tsm_screen_scroll_down(vte->con, num);
 		break;
 	case 't': /* ST */
-		if (vte->csi_argv[0] == 18 || vte->csi_argv[0] == 19)
+		if (vte->csi_argv[0] == 14 || vte->csi_argv[0] == 16 ||
+		    vte->csi_argv[0] == 18 || vte->csi_argv[0] == 19)
 			csi_report_window_size(vte);
 		else
 			llog_debug(vte, "unhandled CSI t sequence %d", vte->csi_argv[0]);
@@ -2583,8 +2631,60 @@ static void do_trans(struct tsm_vte *vte, uint32_t data, int state, int act)
  * This parses the new input character \data. It performs state transition and
  * calls the right callbacks for each action.
  */
+static void start_apc(struct tsm_vte *vte)
+{
+	vte->apc_len = 0;
+	vte->apc_invalid = false;
+	do_trans(vte, 0, STATE_APC_STRING, ACTION_NONE);
+}
+
+static void finish_apc(struct tsm_vte *vte)
+{
+	vte->state = STATE_GROUND;
+	if (vte->apc_cb && vte->apc_len &&
+	    (!vte->apc_invalid || vte->apc_arg[0] == 'G'))
+		vte->apc_cb(vte, vte->apc_arg,
+			    vte->apc_invalid ? 0 : vte->apc_len, vte->apc_data);
+}
+
+static void cancel_apc(struct tsm_vte *vte)
+{
+	vte->apc_invalid = true;
+	finish_apc(vte);
+}
+
 static void parse_data(struct tsm_vte *vte, uint32_t raw)
 {
+	if (vte->state == STATE_APC_ESC) {
+		if (raw == '\\') {
+			finish_apc(vte);
+			return;
+		}
+		/* An ESC that isn't ST cancels the string and starts a new escape. */
+		cancel_apc(vte);
+		vte->state = STATE_ESC;
+	} else if (vte->state == STATE_APC_STRING) {
+		switch (raw) {
+		case 0x1b:
+			vte->state = STATE_APC_ESC;
+			return;
+		case 0x9c:
+			finish_apc(vte);
+			return;
+		case 0x18: /* CAN */
+		case 0x1a: /* SUB */
+			cancel_apc(vte);
+			return;
+		default:
+			if (raw < 0x20 || raw > 0x7e ||
+			    vte->apc_len == sizeof(vte->apc_arg))
+				vte->apc_invalid = true;
+			else if (!vte->apc_invalid && vte->apc_cb)
+				vte->apc_arg[vte->apc_len++] = raw;
+			return;
+		}
+	}
+
 	/* events that may occur in any state */
 	switch (raw) {
 		case 0x18:
@@ -2601,8 +2701,10 @@ static void parse_data(struct tsm_vte *vte, uint32_t raw)
 			return;
 		case 0x98:
 		case 0x9e:
-		case 0x9f:
 			do_trans(vte, raw, STATE_ST_IGNORE, ACTION_NONE);
+			return;
+		case 0x9f:
+			start_apc(vte);
 			return;
 		case 0x90:
 			do_trans(vte, raw, STATE_DCS_ENTRY, ACTION_NONE);
@@ -2665,8 +2767,10 @@ static void parse_data(struct tsm_vte *vte, uint32_t raw)
 			return;
 		case 0x58:
 		case 0x5e:
-		case 0x5f:
 			do_trans(vte, raw, STATE_ST_IGNORE, ACTION_NONE);
+			return;
+		case 0x5f:
+			start_apc(vte);
 			return;
 		}
 		do_trans(vte, raw, STATE_ESC_INT, ACTION_COLLECT);
@@ -2908,6 +3012,9 @@ static void parse_data(struct tsm_vte *vte, uint32_t raw)
 		}
 		do_trans(vte, raw, STATE_NONE, ACTION_IGNORE);
 		return;
+	case STATE_APC_STRING:
+	case STATE_APC_ESC:
+		return; /* handled above */
 	}
 
 	llog_warning(vte, "unhandled input %u in state %d", raw, vte->state);

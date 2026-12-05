@@ -208,6 +208,15 @@ void tsm_screen_set_resize_keep_top(struct tsm_screen *con, bool keep);
 void tsm_screen_set_max_sb(struct tsm_screen *con, unsigned int max);
 void tsm_screen_clear_sb(struct tsm_screen *con);
 
+/* Stable identities for rows that carry graphics. They follow a row into
+ * scrollback and back into the screen. Zero means the row has no identity. */
+uint64_t tsm_screen_tag_row(struct tsm_screen *con, unsigned int row);
+void tsm_screen_get_row_tags(struct tsm_screen *con, unsigned int start,
+			     unsigned int count, uint64_t *out);
+typedef void (*tsm_screen_row_erase_cb)(uint64_t tag, void *data);
+void tsm_screen_set_row_erase_cb(struct tsm_screen *con,
+				tsm_screen_row_erase_cb cb, void *data);
+
 void tsm_screen_sb_up(struct tsm_screen *con, unsigned int num);
 void tsm_screen_sb_down(struct tsm_screen *con, unsigned int num);
 void tsm_screen_sb_page_up(struct tsm_screen *con, unsigned int num);
@@ -215,7 +224,7 @@ void tsm_screen_sb_page_down(struct tsm_screen *con, unsigned int num);
 void tsm_screen_sb_reset(struct tsm_screen *con);
 unsigned int tsm_screen_sb_get_line_count(struct tsm_screen *con);
 unsigned int tsm_screen_sb_get_line_pos(struct tsm_screen *con);
-/* Monotonic count of lines evicted from the top of a full scrollback.
+/* Monotonic count of lines removed from the top of scrollback.
  * Callers that keep absolute scrollback indexes (e.g. a scrolled-back
  * viewport) can diff this across input to keep their index pinned to the
  * same content. */
@@ -450,6 +459,11 @@ typedef void (*tsm_vte_osc_cb) (struct tsm_vte *vte,
 				  size_t len,
 				  void *data);
 
+/* An invalid or cancelled Kitty APC is reported with a zero length. */
+typedef void (*tsm_vte_apc_cb)(struct tsm_vte *vte, const char *u8,
+			       size_t len, void *data);
+typedef void (*tsm_vte_reset_cb)(void *data);
+
 typedef void (*tsm_vte_mouse_cb) (struct tsm_vte *vte,
 				  enum tsm_mouse_track_mode track_mode,
 				  bool track_pixels,
@@ -475,6 +489,10 @@ void tsm_vte_ref(struct tsm_vte *vte);
 void tsm_vte_unref(struct tsm_vte *vte);
 
 void tsm_vte_set_osc_cb(struct tsm_vte *vte, tsm_vte_osc_cb osc_cb, void *osc_data);
+void tsm_vte_set_apc_cb(struct tsm_vte *vte, tsm_vte_apc_cb cb, void *data);
+void tsm_vte_set_reset_cb(struct tsm_vte *vte, tsm_vte_reset_cb cb, void *data);
+void tsm_vte_set_cell_size(struct tsm_vte *vte, unsigned int width,
+			   unsigned int height);
 void tsm_vte_set_mouse_cb(struct tsm_vte *vte, tsm_vte_mouse_cb mouse_cb, void *mouse_data);
 void tsm_vte_set_bell_cb(struct tsm_vte *vte, tsm_vte_bell_cb bell_cb, void *bell_data);
 void tsm_vte_set_led_cb(struct tsm_vte *vte, tsm_vte_led_cb led_cb, void *led_data);

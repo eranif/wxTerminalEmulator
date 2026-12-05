@@ -141,6 +141,7 @@ static int line_new(struct tsm_screen *con, struct line **out,
 	line->list.next = NULL;
 	line->list.prev = NULL;
 	line->sb_id = 0;
+	line->tag = 0;
 	line->size = width;
 	line->age = con->age_cnt;
 
@@ -157,8 +158,16 @@ static int line_new(struct tsm_screen *con, struct line **out,
 	return 0;
 }
 
-static void line_free(struct line *line)
+static void line_forget_tag(struct tsm_screen *con, struct line *line)
 {
+	if (line->tag && con->row_erase_cb)
+		con->row_erase_cb(line->tag, con->row_erase_data);
+	line->tag = 0;
+}
+
+static void line_free(struct tsm_screen *con, struct line *line)
+{
+	line_forget_tag(con, line);
 	free(line->cells);
 	free(line);
 }
@@ -219,7 +228,7 @@ static void link_to_scrollback(struct tsm_screen *con, struct line *line)
 
 	if (con->sb.max == 0) {
 		clear_selection_on_line(con, line);
-		line_free(line);
+		line_free(con, line);
 		return;
 	}
 
@@ -240,7 +249,7 @@ static void link_to_scrollback(struct tsm_screen *con, struct line *line)
 			con->sb.pos_num--;
 		}
 		clear_selection_on_line(con, tmp);
-		line_free(tmp);
+		line_free(con, tmp);
 	}
 
 	line->sb_id = ++con->sb.last_id;
@@ -279,6 +288,9 @@ static void remove_from_sb(struct tsm_screen *con, unsigned int num)
 		 * size as current lines, because resizing doesn't resize lines in scrollback buffer.
 		 */
 		copy_len = shl_min(tmp->size, con->lines[num]->size);
+		line_forget_tag(con, con->lines[num]);
+		con->lines[num]->tag = tmp->tag;
+		tmp->tag = 0;
 		memcpy(con->lines[num]->cells, tmp->cells, copy_len * sizeof(struct cell));
 		for (i = copy_len; i < con->size_x; i++)
 			screen_cell_init(con, &con->lines[num]->cells[i]);
@@ -289,7 +301,7 @@ static void remove_from_sb(struct tsm_screen *con, unsigned int num)
 		if (con->sel_active && con->sel_end.line == tmp)
 			con->sel_end.line = con->lines[num];
 
-		line_free(tmp);
+		line_free(con, tmp);
 	}
 	if (!con->sb.pos)
 		con->sb.pos_num = con->sb.count;
@@ -332,6 +344,7 @@ static void screen_scroll_up(struct tsm_screen *con, unsigned int num)
 			link_to_scrollback(con, con->lines[pos]);
 		} else {
 			cache[i] = con->lines[pos];
+			line_forget_tag(con, cache[i]);
 			for (j = 0; j < con->size_x; ++j)
 				screen_cell_init(con, &cache[i]->cells[j]);
 		}
@@ -370,6 +383,7 @@ static void screen_scroll_down(struct tsm_screen *con, unsigned int num)
 
 	for (i = 0; i < num; ++i) {
 		cache[i] = con->lines[con->margin_bottom - i];
+		line_forget_tag(con, cache[i]);
 		for (j = 0; j < con->size_x; ++j)
 			screen_cell_init(con, &cache[i]->cells[j]);
 	}
@@ -575,8 +589,8 @@ int tsm_screen_new(struct tsm_screen **out, tsm_log_t log, void *log_data)
 
 err_free:
 	for (i = 0; i < con->line_num; ++i) {
-		line_free(con->main_lines[i]);
-		line_free(con->alt_lines[i]);
+		line_free(con, con->main_lines[i]);
+		line_free(con, con->alt_lines[i]);
 	}
 	free(con->main_lines);
 	free(con->alt_lines);
@@ -607,8 +621,8 @@ void tsm_screen_unref(struct tsm_screen *con)
 	tsm_screen_clear_sb(con);
 
 	for (i = 0; i < con->line_num; ++i) {
-		line_free(con->main_lines[i]);
-		line_free(con->alt_lines[i]);
+		line_free(con, con->main_lines[i]);
+		line_free(con, con->alt_lines[i]);
 	}
 	free(con->main_lines);
 	free(con->alt_lines);
@@ -715,7 +729,7 @@ int tsm_screen_resize(struct tsm_screen *con, unsigned int x,
 			ret = line_new(con, &con->alt_lines[con->line_num],
 				       width);
 			if (ret) {
-				line_free(con->main_lines[con->line_num]);
+				line_free(con, con->main_lines[con->line_num]);
 				return ret;
 			}
 
@@ -749,6 +763,10 @@ int tsm_screen_resize(struct tsm_screen *con, unsigned int x,
 	if (x > con->size_x)
 		start = con->size_x;
 	for (j = 0; j < con->line_num; ++j) {
+		if (j >= con->size_y) {
+			line_forget_tag(con, con->main_lines[j]);
+			line_forget_tag(con, con->alt_lines[j]);
+		}
 		/* main-lines may go into SB, so clear all cells */
 		i = 0;
 		if (j < con->size_y)
@@ -848,6 +866,12 @@ int tsm_screen_resize(struct tsm_screen *con, unsigned int x,
 	}
 
 	con->size_y = y;
+	/* Rows hidden by a shrink can be reused on a later expansion. Their
+	 * previous graphics must not reappear when that happens. */
+	for (j = y; j < con->line_num; ++j) {
+		line_forget_tag(con, con->main_lines[j]);
+		line_forget_tag(con, con->alt_lines[j]);
+	}
 	con->margin_bottom = con->size_y - 1;
 	if (con->cursor_y >= con->size_y)
 		move_cursor(con, con->cursor_x, con->size_y - 1);
@@ -923,7 +947,7 @@ void tsm_screen_set_max_sb(struct tsm_screen *con,
 			con->sb.pos = shl_dlist_first(&con->sb.list, struct line, list);
 
 		clear_selection_on_line(con, line);
-		line_free(line);
+		line_free(con, line);
 	}
 	con->sb.max = max;
 }
@@ -951,11 +975,60 @@ void tsm_screen_clear_sb(struct tsm_screen *con)
 	shl_dlist_for_each_safe(iter, safe, &con->sb.list) {
 		tmp = shl_dlist_entry(iter, struct line, list);
 		shl_dlist_unlink(&tmp->list);
-		line_free(tmp);
+		line_free(con, tmp);
 	}
+	con->sb.evict_count += con->sb.count;
 	con->sb.count = 0;
 	con->sb.pos = NULL;
 	con->sb.pos_num = 0;
+}
+
+SHL_EXPORT
+void tsm_screen_set_row_erase_cb(struct tsm_screen *con,
+				tsm_screen_row_erase_cb cb, void *data)
+{
+	con->row_erase_cb = cb;
+	con->row_erase_data = data;
+}
+
+SHL_EXPORT
+uint64_t tsm_screen_tag_row(struct tsm_screen *con, unsigned int row)
+{
+	struct line *line;
+
+	if (row >= con->size_y)
+		return 0;
+	line = con->lines[row];
+	if (!line->tag)
+		line->tag = ++con->last_row_tag;
+	return line->tag;
+}
+
+SHL_EXPORT
+void tsm_screen_get_row_tags(struct tsm_screen *con, unsigned int start,
+			     unsigned int count, uint64_t *out)
+{
+	struct shl_dlist *iter = &con->sb.list;
+	unsigned int i, sb = con->sb.count;
+
+	if (start < sb) {
+		if (start < sb / 2) {
+			for (i = 0, iter = iter->next; i < start; ++i)
+				iter = iter->next;
+		} else {
+			for (i = sb - 1, iter = iter->prev; i > start; --i)
+				iter = iter->prev;
+		}
+	}
+	for (i = 0; i < count; ++i, ++start) {
+		if (start < sb) {
+			out[i] = shl_dlist_entry(iter, struct line, list)->tag;
+			iter = iter->next;
+		} else {
+			out[i] = start - sb < con->size_y ?
+				con->lines[start - sb]->tag : 0;
+		}
+	}
 }
 
 SHL_EXPORT
@@ -1736,6 +1809,7 @@ void tsm_screen_insert_lines(struct tsm_screen *con, unsigned int num)
 
 	for (i = 0; i < num; ++i) {
 		cache[i] = con->lines[con->margin_bottom - i];
+		line_forget_tag(con, cache[i]);
 		for (j = 0; j < con->size_x; ++j)
 			screen_cell_init(con, &cache[i]->cells[j]);
 	}
@@ -1776,6 +1850,7 @@ void tsm_screen_delete_lines(struct tsm_screen *con, unsigned int num)
 
 	for (i = 0; i < num; ++i) {
 		cache[i] = con->lines[con->cursor_y + i];
+		line_forget_tag(con, cache[i]);
 		for (j = 0; j < con->size_x; ++j)
 			screen_cell_init(con, &cache[i]->cells[j]);
 	}
@@ -2011,6 +2086,11 @@ void tsm_screen_erase_screen(struct tsm_screen *con, bool protect)
 
 	screen_inc_age(con);
 
+	if (!protect) {
+		unsigned int y;
+		for (y = 0; y < con->size_y; ++y)
+			line_forget_tag(con, con->lines[y]);
+	}
 	screen_erase_region(con, 0, 0, con->size_x - 1, con->size_y - 1,
 			     protect);
 }

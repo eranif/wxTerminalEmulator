@@ -537,6 +537,28 @@ clickable links and text selection features. See `terminal_core.h` for detailed 
 - 256-color palette (16 + 216 RGB cube + 24 grayscale)
 - 24-bit true color (16.7 million colors)
 
+### Inline Images
+
+GlyphT supports direct transfers from the
+[Kitty graphics protocol](https://sw.kovidgoyal.net/kitty/graphics-protocol/).
+Both renderers support PNG, RGB, RGBA, and indexed color images. Images can be
+sent in chunks, compressed with zlib, cropped, and layered with text. They
+follow the text into scrollback.
+
+The current implementation covers static images sent through the terminal
+stream. File and shared-memory transfers, animations, Unicode placeholders,
+and relative placements are unsupported.
+
+To check the display in GlyphT, run this in a shell with `printf`. It should
+draw a red square two rows high.
+
+```sh
+printf '\033_Ga=T,q=2,f=24,s=1,v=1,r=2;/wAA\033\\'
+```
+
+To run the protocol tests, enable `BUILD_TESTS` in CMake and run
+`ctest --test-dir <build-directory> --output-on-failure`.
+
 ## License
 
 MIT License - Copyright (c) 2026 Eran Ifrah

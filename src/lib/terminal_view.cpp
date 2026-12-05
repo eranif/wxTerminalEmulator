@@ -25,6 +25,7 @@
 #include <wx/font.h>
 #include <wx/frame.h>
 #include <wx/gdicmn.h>
+#include <wx/graphics.h>
 #include <wx/menu.h>
 #include <wx/msgdlg.h>
 #include <wx/settings.h>
@@ -45,6 +46,10 @@ extern char **environ;
 #endif
 
 namespace {
+int GraphicsLayer(int z) {
+  return z >= 0 ? 1 : (z < std::numeric_limits<int32_t>::min() / 2 ? -1 : 0);
+}
+
 using EnvMap = std::unordered_map<wxString, wxString>;
 
 constexpr int kFeedTimerIntervalMs = 10;
@@ -536,8 +541,7 @@ wxTerminalViewCtrl::wxTerminalViewCtrl(
   m_core.SetAltScreenCallback([this](bool entered) {
     PostSizeEvent();
     if (entered && m_backend && m_core.Cols() > 0 && m_core.Rows() > 0) {
-      m_backend->Resize(static_cast<int>(m_core.Cols()),
-                        static_cast<int>(m_core.Rows()));
+      ResizePty();
     }
   });
   CallAfter(&wxTerminalViewCtrl::SetFocus);
@@ -1096,6 +1100,8 @@ wxSize wxTerminalViewCtrl::GridSizeFromClient() const {
 }
 
 void wxTerminalViewCtrl::SetTerminalSizeFromClient() {
+  if (m_charW > 0 && m_charH > 0)
+    m_core.SetCellSize(m_charW, m_charH);
   // While the user drags the border of the window, keep the size: every step
   // would resize the PTY, and the program gets a resize signal for each one.
   // Some clients do not survive a burst of them: the ssh of Windows quits
@@ -1123,9 +1129,15 @@ void wxTerminalViewCtrl::SetTerminalSizeFromClient() {
                  << " charH=" << m_charH << ")" << std::endl;
   }
   m_core.SetViewportSize(rows, cols);
-  if (m_backend) {
-    m_backend->Resize(static_cast<int>(cols), static_cast<int>(rows));
-  }
+  ResizePty();
+}
+
+void wxTerminalViewCtrl::ResizePty() {
+  if (!m_backend)
+    return;
+  const int cols = static_cast<int>(m_core.Cols());
+  const int rows = static_cast<int>(m_core.Rows());
+  m_backend->Resize(cols, rows, cols * m_charW, rows * m_charH);
 }
 
 void wxTerminalViewCtrl::StartProcess(
@@ -1169,8 +1181,7 @@ void wxTerminalViewCtrl::StartProcess(
                        });
 
   if (ok && m_core.Cols() > 0 && m_core.Rows() > 0) {
-    m_backend->Resize(static_cast<int>(m_core.Cols()),
-                      static_cast<int>(m_core.Rows()));
+    ResizePty();
   }
   m_backendReady = true;
 
@@ -1650,6 +1661,10 @@ wxTerminalViewCtrl::PrepareRowForDrawing(const std::vector<terminal::Cell> &row,
     info.attrs.isClicked = cell.IsClicked();
     info.attrs.isMouseSelected = isMouseSelected;
     info.attrs.isApiSelected = isApiSelected;
+    info.attrs.defaultBackground =
+        !isMouseSelected && !isApiSelected &&
+        (cell.IsReverse() ? bgColor == theme.bg
+                          : !cell.colours || !cell.colours->bg.has_value());
     cells.emplace_back(std::move(info));
   }
   return result;
@@ -1878,7 +1893,7 @@ void wxTerminalViewCtrl::RenderRowWithGrouping(
 
 void wxTerminalViewCtrl::RenderRowNoGrouping(
     wxDC &dc, int y, int rowIdx, const std::vector<terminal::Cell> &row,
-    PaintCounters &counters) {
+    PaintCounters &counters, bool drawBackgrounds) {
   // Build a list of cells with their attributes, skipping truly empty ones
   auto result = PrepareRowForDrawing(row, rowIdx);
   auto &cells = result.cells;
@@ -1891,15 +1906,17 @@ void wxTerminalViewCtrl::RenderRowNoGrouping(
   // in a second pass so that the filler cell of a wide character (its second
   // half) can never paint over the glyph that spans it.
   std::optional<CellAttributes> prev_cell{std::nullopt};
-  for (const auto &cell : cells) {
-    if (!prev_cell.has_value() || prev_cell.value() != cell.attrs) {
-      PrepareDcForTextDrawing(dc, cell);
-      prev_cell = cell.attrs;
-    }
+  if (drawBackgrounds) {
+    for (const auto &cell : cells) {
+      if (!prev_cell.has_value() || prev_cell.value() != cell.attrs) {
+        PrepareDcForTextDrawing(dc, cell);
+        prev_cell = cell.attrs;
+      }
 
-    wxRect cell_rect{cell.colIdx * m_charW, y, m_charW, m_charH};
-    dc.DrawRectangle(cell_rect);
-    counters.draw_rectangle_++;
+      wxRect cell_rect{cell.colIdx * m_charW, y, m_charW, m_charH};
+      dc.DrawRectangle(cell_rect);
+      counters.draw_rectangle_++;
+    }
   }
 
   // Pass 2: one glyph per cell, centred inside the columns the cell spans.
@@ -2137,6 +2154,7 @@ void wxTerminalViewCtrl::OnPaintDC() {
 
   auto viewArea = m_core.GetViewArea();
   const int rowCount = static_cast<int>(viewArea.size());
+  const auto graphics = m_core.GetVisibleGraphics();
 
   // Compute the cursor's screen row up front: both the current and previous
   // cursor rows are always re-rendered so the block caret is correctly erased
@@ -2155,6 +2173,7 @@ void wxTerminalViewCtrl::OnPaintDC() {
   // A full redraw is required when the cache is stale or its shape no longer
   // matches the view (e.g. the number of visible rows changed).
   const bool fullRedraw = sizeChanged || !m_renderCacheValid ||
+                          m_graphicsPainted || !graphics.empty() ||
                           static_cast<int>(m_rowCache.size()) != rowCount;
   if (fullRedraw) {
     if (!cleared) {
@@ -2172,6 +2191,21 @@ void wxTerminalViewCtrl::OnPaintDC() {
   // start the rows below the header.
   DrawStrip(dc, m_header, false);
   DrawStrip(dc, m_footer, true);
+
+  if (!graphics.empty()) {
+    DrawGraphicsDC(dc, graphics, -1);
+    dc.SetPen(*wxTRANSPARENT_PEN);
+    for (int row = 0; row < rowCount; ++row) {
+      for (const auto &cell : PrepareRowForDrawing(*viewArea[row], row).cells) {
+        if (!cell.attrs.defaultBackground || cell.attrs.bgColor != theme.bg) {
+          dc.SetBrush(wxBrush(cell.attrs.bgColor));
+          dc.DrawRectangle(cell.colIdx * m_charW, HeaderHeight() + row * m_charH,
+                           m_charW, m_charH);
+        }
+      }
+    }
+    DrawGraphicsDC(dc, graphics, 0);
+  }
 
   const wxBrush bgBrush(theme.bg);
   int y = HeaderHeight();
@@ -2194,7 +2228,10 @@ void wxTerminalViewCtrl::OnPaintDC() {
         dc.SetBrush(bgBrush);
         dc.DrawRectangle(0, y, clientSize.x, m_charH);
       }
-      RenderRow(dc, y, rowIdx, row, paint_counters);
+      if (graphics.empty())
+        RenderRow(dc, y, rowIdx, row, paint_counters);
+      else
+        RenderRowNoGrouping(dc, y, rowIdx, row, paint_counters, false);
       m_rowCache[rowIdx] = std::move(result.cells);
       ++rows_redrawn;
     } else {
@@ -2211,6 +2248,8 @@ void wxTerminalViewCtrl::OnPaintDC() {
   }
 
   m_lastCursorScreenRow = cursorScreenRow;
+  if (!graphics.empty())
+    DrawGraphicsDC(dc, graphics, 1);
 
   // Draw cursor (block caret) — only if shell
   // viewport is visible
@@ -2269,14 +2308,60 @@ void wxTerminalViewCtrl::OnPaintDC() {
 
   // The buffer now holds the current frame; subsequent paints can reuse it.
   m_renderCacheValid = true;
+  m_graphicsPainted = !graphics.empty();
   dc.SelectObject(wxNullBitmap);
   paintDc.DrawBitmap(m_backingStore, 0, 0);
+}
+
+void wxTerminalViewCtrl::DrawGraphicsDC(
+    wxMemoryDC &dc, const std::vector<terminal::KittyDraw> &images, int layer) {
+  if (std::none_of(images.begin(), images.end(),
+                   [=](const auto &draw) { return GraphicsLayer(draw.z) == layer; }))
+    return;
+  std::unique_ptr<wxGraphicsContext> gc{wxGraphicsContext::Create(dc)};
+  if (!gc)
+    return;
+  std::unordered_map<const terminal::KittyImage *, wxGraphicsBitmap> bitmaps;
+  for (const auto &draw : images) {
+    if (GraphicsLayer(draw.z) != layer)
+      continue;
+    const auto &image = *draw.image;
+    auto [it, inserted] = bitmaps.try_emplace(&image);
+    if (inserted) {
+      const auto rgba = image.Rgba(m_core.GetTheme());
+      wxImage pixels(image.width, image.height, false);
+      if (!pixels.IsOk())
+        continue;
+      pixels.InitAlpha();
+      auto *rgb = pixels.GetData();
+      auto *alpha = pixels.GetAlpha();
+      for (std::size_t i = 0; i < rgba.size() / 4; ++i) {
+        std::copy_n(rgba.data() + i * 4, 3, rgb + i * 3);
+        alpha[i] = rgba[i * 4 + 3];
+      }
+      it->second = gc->CreateBitmapFromImage(pixels);
+    }
+    if (it->second.IsNull())
+      continue;
+    const auto &dst = draw.destination;
+    const auto &src = draw.source;
+    const double y = dst.m_y + HeaderHeight();
+    const double sx = dst.m_width / src.m_width;
+    const double sy = dst.m_height / src.m_height;
+    gc->PushState();
+    gc->Clip(dst.m_x, y, dst.m_width, dst.m_height);
+    gc->DrawBitmap(it->second, dst.m_x - src.m_x * sx, y - src.m_y * sy,
+                   image.width * sx, image.height * sy);
+    gc->PopState();
+  }
+  gc->Flush();
 }
 
 #if USE_OPENGL
 void wxTerminalViewCtrl::RenderRowGL(int y, int rowIdx,
                                      const std::vector<terminal::Cell> &row,
-                                     const wxColour &clearBg) {
+                                     const wxColour &clearBg,
+                                     bool hasUnderlay) {
   auto result = PrepareRowForDrawing(row, rowIdx);
 
   // Neighbouring cells with the same background are drawn as one rectangle
@@ -2289,14 +2374,16 @@ void wxTerminalViewCtrl::RenderRowGL(int y, int rowIdx,
   auto flushRun = [&]() {
     if (runStart >= 0) {
       m_glRenderer.AddSolidRect(runStart * m_charW, y,
-                                (runEnd - runStart) * m_charW, m_charH, runBg);
+                                (runEnd - runStart) * m_charW, m_charH, runBg,
+                                1.0f);
       runStart = -1;
     }
   };
 
   for (const auto &cell : result.cells) {
     const int x = cell.colIdx * m_charW;
-    if (cell.attrs.bgColor == clearBg) {
+    if (cell.attrs.bgColor == clearBg &&
+        (!hasUnderlay || cell.attrs.defaultBackground)) {
       flushRun();
     } else if (runStart >= 0 && cell.colIdx == runEnd &&
                cell.attrs.bgColor == runBg) {
@@ -2397,6 +2484,13 @@ void wxTerminalViewCtrl::OnPaintGL() {
 
   auto viewArea = m_core.GetViewArea();
   const int rowCount = static_cast<int>(viewArea.size());
+  const auto graphics = m_core.GetVisibleGraphics();
+  auto drawImages = [&](int layer) {
+    for (const auto &draw : graphics) {
+      if (GraphicsLayer(draw.z) == layer)
+        m_glRenderer.DrawImage(draw, HeaderHeight(), theme);
+    }
+  };
 
   // Cursor screen row (same computation as the DC path).
   auto cursor = m_core.Cursor();
@@ -2414,10 +2508,18 @@ void wxTerminalViewCtrl::OnPaintGL() {
   // store); the batched two-pass draw makes this cheap.
   DrawStripGL(m_header, false);
   DrawStripGL(m_footer, true);
+  drawImages(-1);
+  const bool hasUnderlay = !graphics.empty() && GraphicsLayer(graphics.front().z) == -1;
   int y = HeaderHeight();
   for (int rowIdx = 0; rowIdx < rowCount; ++rowIdx) {
-    RenderRowGL(y, rowIdx, *viewArea[rowIdx], theme.bg);
+    RenderRowGL(y, rowIdx, *viewArea[rowIdx], theme.bg, hasUnderlay);
     y += m_charH;
+  }
+  if (!graphics.empty()) {
+    m_glRenderer.DrawBackgrounds();
+    drawImages(0);
+    m_glRenderer.DrawGlyphs();
+    drawImages(1);
   }
 
   // Cursor (block caret), drawn after cells so it sits on top.
@@ -2563,7 +2665,14 @@ void wxTerminalViewCtrl::SetCellSize(int width, int height) {
   // posts finds no cell size and changes nothing: resize the grid (and the
   // PTY) here, with the size the rows are drawn with. Nothing happens when the
   // number of rows and columns is the same.
+#ifndef __WXMSW__
+  const auto oldGrid = std::pair(m_core.Cols(), m_core.Rows());
+#endif
   SetTerminalSizeFromClient();
+#ifndef __WXMSW__
+  if (!m_liveResize && oldGrid == std::pair(m_core.Cols(), m_core.Rows()))
+    ResizePty();
+#endif
 }
 
 bool wxTerminalViewCtrl::TopLevelWindowResized() const {

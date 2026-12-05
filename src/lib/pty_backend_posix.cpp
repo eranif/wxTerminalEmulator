@@ -1,11 +1,13 @@
 #include "pty_backend_posix.h"
 
+#include <algorithm>
 #include <cctype>
 #include <cerrno>
 #include <cstddef>
 #include <cstdlib>
 #include <cstring>
 #include <memory>
+#include <limits>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -194,11 +196,19 @@ void PosixPtyBackend::Write(const std::string &data) {
 }
 
 void PosixPtyBackend::Resize(int cols, int rows) {
+  Resize(cols, rows, 0, 0);
+}
+
+void PosixPtyBackend::Resize(int cols, int rows, int pixelWidth,
+                             int pixelHeight) {
   if (m_masterFd < 0)
     return;
   struct winsize ws{};
   ws.ws_col = static_cast<unsigned short>(cols);
   ws.ws_row = static_cast<unsigned short>(rows);
+  constexpr int maxPixels = std::numeric_limits<unsigned short>::max();
+  ws.ws_xpixel = static_cast<unsigned short>(std::clamp(pixelWidth, 0, maxPixels));
+  ws.ws_ypixel = static_cast<unsigned short>(std::clamp(pixelHeight, 0, maxPixels));
   ioctl(m_masterFd, TIOCSWINSZ, &ws);
 }
 

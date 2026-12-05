@@ -1,0 +1,246 @@
+#include "terminal_core.h"
+
+#include <cstdio>
+#include <string>
+#include <wx/base64.h>
+#include <wx/imagpng.h>
+#include <wx/mstream.h>
+#include <wx/zstream.h>
+
+namespace {
+
+int failures = 0;
+#define CHECK(condition)                                                       \
+  do {                                                                         \
+    if (!(condition)) {                                                        \
+      std::fprintf(stderr, "Line %d: %s\n", __LINE__, #condition);             \
+      ++failures;                                                              \
+    }                                                                          \
+  } while (0)
+
+std::string Command(std::string_view command) {
+  return "\033_G" + std::string(command) + "\033\\";
+}
+
+struct Session {
+  terminal::TerminalCore core{4, 8, 8};
+  std::string reply;
+
+  Session() {
+    core.SetCellSize(8, 16);
+    core.SetResponseCallback(
+        [this](const std::string &bytes) { reply += bytes; });
+  }
+
+  std::string Send(std::string_view command) {
+    reply.clear();
+    core.PutData(Command(command));
+    return reply;
+  }
+
+  auto Visible() const { return core.GetVisibleGraphics(); }
+};
+
+void ParserAndQuery() {
+  Session s;
+  const auto query = Command("a=q,i=31,f=24,s=1,v=1;AAAA");
+  s.core.PutData("a");
+  for (char c : query)
+    s.core.PutData(std::string(1, c));
+  s.core.PutData("\033[cb");
+  CHECK(s.reply.starts_with(Command("i=31;OK")));
+  CHECK(s.reply.find("\033[?", Command("i=31;OK").size()) != std::string::npos);
+  CHECK(s.core.Cursor() == wxPoint(2, 0));
+  CHECK(s.Visible().empty());
+  CHECK(s.Send("a=p,i=31").find("ENOENT") != std::string::npos);
+  CHECK(s.Send("a=q,i=4,e=T,C=1,U=1,f=8,t=f") == Command("i=4,e=T,C=1,f=8;OK"));
+  CHECK(s.Send("a=q,i=4,e=f") == Command("i=4;OK"));
+  CHECK(s.Send("a=q,i=4,t=f;L2V0Yy9wYXNzd2Q=").find("ENOTSUP") !=
+        std::string::npos);
+  CHECK(s.Send("a=T,i=4,q=2,s=1,v=1;%%%=").empty());
+  CHECK(s.Send("a=T,i=4,q=1,s=1,v=1;%%%=").find("EINVAL") != std::string::npos);
+  CHECK(s.Send("a=q,i=4,s=1,v=1;AAAA/w=?").find("EINVAL") != std::string::npos);
+  CHECK(s.Send("a=q,i=4,f=24,s=1,v=1;AAAA====").find("EINVAL") !=
+        std::string::npos);
+  s.reply.clear();
+  s.core.PutData("\033[14t\033[16t");
+  CHECK(s.reply == "\033[4;64;64t\033[6;16;8t");
+
+  s.reply.clear();
+  s.core.PutData("\033_Ga=q,i=3,s=1,v=1;AAAA\030x");
+  s.core.PutData("\033_ignored\033\\");
+  s.core.PutData("\033_G" + std::string(9000, 'x') + "\033\\y");
+  CHECK(s.reply.empty());
+  CHECK(s.core.Cursor() == wxPoint(4, 0));
+}
+
+void TransferAndPlacement() {
+  Session s;
+  CHECK(s.Send("a=T,f=24,s=2,v=1,i=42,p=7,m=1;/wAA").empty());
+  CHECK(s.Visible().empty());
+  s.core.PutData("\033[2;3H");
+  CHECK(s.Send("a=q,i=6,e=p,C=1") == Command("i=6,e=p,C=1;OK"));
+  CHECK(s.Send("m=0;AP8A") == Command("i=42,p=7;OK"));
+  auto draws = s.Visible();
+  CHECK(draws.size() == 1);
+  if (draws.size() == 1) {
+    CHECK(draws[0].destination.m_x == 16);
+    CHECK(draws[0].destination.m_y == 16);
+    const auto rgba = draws[0].image->Rgba(s.core.GetTheme());
+    CHECK((rgba == std::vector<unsigned char>{255, 0, 0, 255, 0, 255, 0, 255}));
+  }
+  CHECK(s.core.Cursor() == wxPoint(3, 2));
+
+  CHECK(s.Send("a=p,i=42,p=7,C=1,x=1,w=1,c=2,r=1,z=-2") ==
+        Command("i=42,p=7;OK"));
+  draws = s.Visible();
+  CHECK(draws.size() == 1);
+  if (draws.size() == 1) {
+    CHECK(draws[0].source.m_x == 1);
+    CHECK(draws[0].destination.m_width == 16);
+    CHECK(draws[0].destination.m_height == 16);
+    CHECK(draws[0].z == -2);
+  }
+  CHECK(s.core.Cursor() == wxPoint(3, 2));
+
+  CHECK(s.Send("a=T,i=42,s=1,v=1,x=3;AAAA/w==").find("EINVAL") !=
+        std::string::npos);
+  CHECK(s.Visible().size() == 1);
+  CHECK(s.Send("a=d,d=q,x=4,y=3,z=-2").empty());
+  CHECK(s.Visible().empty());
+  CHECK(s.Send("a=p,i=42,C=1") == Command("i=42;OK"));
+  CHECK(s.Send("a=d,d=I,i=42").empty());
+  CHECK(s.Visible().empty());
+  CHECK(s.Send("a=p,i=42").find("ENOENT") != std::string::npos);
+
+  CHECK(s.Send("a=T,f=24,s=2,v=1,i=42,m=1;/wAA").empty());
+  CHECK(s.Send("a=d").empty());
+  CHECK(s.Send("m=0;AP8A").empty());
+  CHECK(s.Visible().empty());
+  CHECK(s.Send("a=t,I=8,s=1,v=1;AAAA/w==") == Command("i=1,I=8;OK"));
+  CHECK(s.Send("a=t,I=8,s=1,v=1;AAAA/w==") == Command("i=2,I=8;OK"));
+  CHECK(s.Send("a=p,I=8,C=1") == Command("i=2,I=8;OK"));
+  CHECK(s.Send("a=t,i=2,s=1,v=1;AAAA/w==") == Command("i=2;OK"));
+  CHECK(s.Visible().empty());
+}
+
+void Formats() {
+  Session s;
+  wxImage image(1, 1);
+  image.SetRGB(0, 0, 12, 34, 56);
+  image.InitAlpha();
+  image.SetAlpha(0, 0, 78);
+  wxMemoryOutputStream png;
+  wxPNGHandler handler;
+  CHECK(handler.SaveFile(&image, png, false));
+  const auto pngSize = png.GetSize();
+  const auto *pngBytes = png.GetOutputStreamBuffer()->GetBufferStart();
+  const auto base64 = [](const void *bytes, std::size_t length) {
+    return wxBase64Encode(bytes, length).ToStdString();
+  };
+  CHECK(s.Send("a=T,i=1,f=100,C=1;" + base64(pngBytes, pngSize)) ==
+        Command("i=1;OK"));
+  auto draws = s.Visible();
+  CHECK(draws.size() == 1);
+  if (draws.size() == 1)
+    CHECK((draws[0].image->Rgba(s.core.GetTheme()) ==
+           std::vector<unsigned char>{12, 34, 56, 78}));
+
+  const unsigned char rgb[] = {11, 22, 33};
+  wxMemoryOutputStream compressed;
+  wxZlibOutputStream deflate(compressed);
+  deflate.Write(rgb, sizeof(rgb));
+  CHECK(deflate.Close());
+  const auto encoded =
+      base64(compressed.GetOutputStreamBuffer()->GetBufferStart(),
+             compressed.GetSize());
+  CHECK(s.Send("a=T,i=2,f=24,s=1,v=1,o=z,C=1;" + encoded) == Command("i=2;OK"));
+  CHECK(s.Send("a=q,i=3,f=32,s=1,v=1,o=z;" + encoded).find("EINVAL") !=
+        std::string::npos);
+  CHECK(s.Send("a=T,i=3,f=16,s=1,v=1,C=1;+H8=") == Command("i=3;OK"));
+  draws = s.Visible();
+  CHECK(draws.size() == 3);
+  if (draws.size() == 3) {
+    CHECK((draws[1].image->Rgba(s.core.GetTheme()) ==
+           std::vector<unsigned char>{11, 22, 33, 255}));
+    auto theme = s.core.GetTheme();
+    theme.bg = wxColour(1, 2, 3);
+    CHECK((draws[2].image->Rgba(theme) ==
+           std::vector<unsigned char>{1, 2, 3, 127}));
+  }
+  CHECK(s.Send("a=q,i=9,s=1,v=1,m=1;AAAA/w==").empty());
+  CHECK(s.Send("m=0;") == Command("i=9;OK"));
+  CHECK(s.Send("a=q,i=9,s=1,v=1,m=1;AAAA/w==").empty());
+  CHECK(s.Send("m=0;AAAA").find("EINVAL") != std::string::npos);
+}
+
+void ScrollAndErase() {
+  Session s;
+  CHECK(s.Send("a=T,i=1,s=1,v=1,C=1,c=4,r=2;AAAA/w==") == Command("i=1;OK"));
+  s.core.PutData("\033[4;1H\n");
+  auto draws = s.Visible();
+  CHECK(draws.size() == 1);
+  if (draws.size() == 1) {
+    CHECK(draws[0].destination.m_height == 16);
+    CHECK(draws[0].source.m_y == 0.5);
+  }
+  s.core.SetViewStart(0);
+  draws = s.Visible();
+  CHECK(draws.size() == 1);
+  if (draws.size() == 1)
+    CHECK(draws[0].destination.m_height == 32);
+  s.core.PutData("\033[?1049h");
+  CHECK(s.Visible().empty());
+  CHECK(s.Send("a=T,i=2,s=1,v=1,C=1;AAAA/w==") == Command("i=2;OK"));
+  CHECK(s.Visible().size() == 1);
+  s.core.PutData("\033[?1049l");
+  CHECK(s.Visible().size() == 1);
+  s.core.PutData("\033[H\033[2K\033[1X");
+  CHECK(s.Visible().size() == 1);
+  s.core.PutData("\033[2J");
+  CHECK(s.Visible().empty());
+  s.core.SetViewStart(0);
+  CHECK(s.Visible().size() == 1);
+  s.core.PutData("\033[3");
+  s.core.PutData("J");
+  CHECK(s.Visible().empty());
+  s.core.PutData("\033c");
+  CHECK(s.Send("a=p,i=1").find("ENOENT") != std::string::npos);
+
+  s.core.PutData("\033[4;1H");
+  CHECK(s.Send("a=T,i=1,s=1,v=1,c=4,r=2;AAAA/w==") == Command("i=1;OK"));
+  CHECK(s.core.ShellStart() == 2);
+  CHECK(s.core.Cursor() == wxPoint(4, 3));
+  CHECK(s.Visible().size() == 1);
+}
+
+void LayerOrderAndClipping() {
+  Session s;
+  s.core.PutData("\033[1;8H");
+  CHECK(s.Send("a=T,i=8,s=1,v=1,C=1,c=4,r=2;AAAA/w==") ==
+        Command("i=8;OK"));
+  CHECK(s.Send("a=T,i=7,s=1,v=1,C=1,z=-9;AAAA/w==") ==
+        Command("i=7;OK"));
+  CHECK(s.Send("a=T,i=6,s=1,v=1,C=1,c=4,r=2;AAAA/w==") ==
+        Command("i=6;OK"));
+  const auto draws = s.Visible();
+  CHECK(draws.size() == 3);
+  if (draws.size() == 3) {
+    CHECK(draws[0].z == -9);
+    CHECK(draws[1].destination.m_x == 56);
+    CHECK(draws[1].destination.m_width == 8);
+    CHECK(draws[1].source.m_width == 0.25);
+    CHECK(draws[1].image != draws[2].image);
+  }
+}
+
+} // namespace
+
+int main() {
+  ParserAndQuery();
+  TransferAndPlacement();
+  Formats();
+  ScrollAndErase();
+  LayerOrderAndClipping();
+  return failures ? 1 : 0;
+}

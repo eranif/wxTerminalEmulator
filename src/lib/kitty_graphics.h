@@ -1,0 +1,67 @@
+#pragma once
+
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <string_view>
+#include <vector>
+#include <wx/geometry.h>
+#include <wx/gdicmn.h>
+
+struct tsm_screen;
+struct wxTerminalTheme;
+
+namespace terminal {
+
+struct KittyImage {
+  unsigned width{};
+  unsigned height{};
+  unsigned format{};
+  std::vector<unsigned char> pixels;
+
+  // Straight-alpha RGBA, resolved against the current palette for indexed images.
+  std::vector<unsigned char> Rgba(const wxTerminalTheme &theme) const;
+};
+
+struct KittyDraw {
+  std::shared_ptr<const KittyImage> image;
+  wxRect2DDouble destination;
+  wxRect2DDouble source;
+  int z{};
+};
+
+class KittyGraphics {
+public:
+  explicit KittyGraphics(tsm_screen *screen);
+  ~KittyGraphics();
+
+  void SetCellSize(int width, int height);
+  std::string Handle(std::string_view apc);
+  void Reset();
+  std::vector<KittyDraw> Visible(unsigned start, unsigned rows) const;
+
+private:
+  struct Command;
+  struct Upload;
+  struct Image;
+  struct Placement;
+
+  Image *FindImage(uint32_t id, uint32_t number);
+  const char *CheckPlacement(const KittyImage &image, const Command &cmd,
+                             uint32_t imageId, bool replacing) const;
+  const char *Place(Image &image, const Command &cmd);
+  void Delete(const Command &cmd);
+  void Erase(uint64_t tag);
+  bool MakeRoom(std::size_t bytes, uint32_t replacing);
+  wxRect2DDouble Destination(const Placement &placement) const;
+
+  tsm_screen *m_screen;
+  wxSize m_cell{1, 1};
+  uint32_t m_nextId{0};
+  uint64_t m_nextSerial{0};
+  std::vector<Image> m_images;
+  std::vector<Placement> m_placements;
+  std::unique_ptr<Upload> m_upload;
+};
+
+} // namespace terminal

@@ -22,6 +22,7 @@ public:
              OutputCallback on_output) override;
   void Write(const std::string &data) override;
   void Resize(int cols, int rows) override;
+  void Resize(int cols, int rows, int pixelWidth, int pixelHeight) override;
   void SendBreak() override;
   void Stop() override;
   wxArrayString GetChildren() const override;

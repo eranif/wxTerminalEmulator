@@ -94,6 +94,7 @@ struct line {
 	unsigned int size;		/* real width */
 	struct cell *cells;		/* actuall cells */
 	uint64_t sb_id;			/* sb ID, 0 if not in sb */
+	uint64_t tag;			/* graphics row identity */
 	tsm_age_t age;			/* age of the whole line */
 };
 
@@ -145,6 +146,9 @@ struct tsm_screen {
 	tsm_age_t age;			/* whole screen age */
 
 	struct tsm_scrollback sb;
+	uint64_t last_row_tag;
+	tsm_screen_row_erase_cb row_erase_cb;
+	void *row_erase_data;
 
 	/* resize like ConPTY: see tsm_screen_set_resize_keep_top() */
 	bool resize_keep_top;

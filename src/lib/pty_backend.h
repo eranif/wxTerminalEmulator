@@ -26,6 +26,7 @@ public:
                      OutputCallback on_output) = 0;
   virtual void Write(const std::string &data) = 0;
   virtual void Resize(int cols, int rows) = 0;
+  virtual void Resize(int cols, int rows, int, int) { Resize(cols, rows); }
   virtual void SendBreak() = 0; // Ctrl-C
   virtual void Stop() = 0;
   /**

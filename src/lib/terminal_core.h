@@ -1,5 +1,7 @@
 #pragma once
 
+#include "kitty_graphics.h"
+
 #include "terminal_event.h"
 #include "terminal_theme.h"
 #include "wx/colour.h"
@@ -175,6 +177,8 @@ public:
   void Reset();
   void PutData(const std::string &data);
   void SetViewportSize(std::size_t rows, std::size_t cols);
+  void SetCellSize(int width, int height);
+  std::vector<KittyDraw> GetVisibleGraphics() const;
   void AppendLine(const std::string &line);
   void ClearScreen();
   void MoveCursor(std::size_t row, std::size_t col);
@@ -317,6 +321,7 @@ private:
 
   static void TsmWriteCb(struct tsm_vte *vte, const char *u8, size_t len,
                          void *data);
+  std::unique_ptr<KittyGraphics> m_graphics;
   static void TsmOscCb(struct tsm_vte *vte, const char *u8, size_t len,
                        void *data);
   static void TsmBellCb(struct tsm_vte *vte, void *data);

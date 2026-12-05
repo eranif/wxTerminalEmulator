@@ -2,6 +2,8 @@
 
 #if USE_OPENGL
 
+#include "kitty_graphics.h"
+
 #include "terminal_logger.h"
 
 #include "terminal_colour_glyph.h"
@@ -463,6 +465,9 @@ bool TerminalGLRenderer::Init(bool withGlyphs) {
 }
 
 void TerminalGLRenderer::Destroy() {
+  for (const auto &entry : m_imageTextures)
+    glDeleteTextures(1, &entry.second.texture);
+  m_imageTextures.clear();
   if (m_vbo) {
     glDeleteBuffers(1, &m_vbo);
     m_vbo = 0;
@@ -590,6 +595,12 @@ std::uint64_t TerminalGLRenderer::MakeKey(char32_t ch, bool bold,
 
 void TerminalGLRenderer::BeginFrame(int logicalW, int logicalH, double scale,
                                     const wxColour &bg) {
+  std::erase_if(m_imageTextures, [](const auto &entry) {
+    if (!entry.second.image.expired())
+      return false;
+    glDeleteTextures(1, &entry.second.texture);
+    return true;
+  });
   m_scale = scale > 0 ? scale : 1.0;
   m_bgR = bg.Red() / 255.0f;
   m_bgG = bg.Green() / 255.0f;
@@ -977,41 +988,86 @@ TerminalGLRenderer::RasterizeAndPack(char32_t ch, const wxFont &font,
   return info;
 }
 
-void TerminalGLRenderer::EndFrame() {
-  if (m_program == 0) {
+void TerminalGLRenderer::DrawQuads(const std::vector<Vertex> &vertices,
+                                   unsigned texture) {
+  if (!m_program || vertices.empty())
     return;
-  }
-
-  m_solidVertsHWM = std::max(m_solidVertsHWM, m_solidVerts.size());
-  m_glyphVertsHWM = std::max(m_glyphVertsHWM, m_glyphVerts.size());
-
   glUseProgram(m_program);
   glUniformMatrix4fv(m_locOrtho, 1, GL_FALSE, m_ortho);
   glBindVertexArray(m_vao);
   glBindBuffer(GL_ARRAY_BUFFER, m_vbo);
-
-  // Pass 1: solid quads (backgrounds, cursor, focus border).
-  if (!m_solidVerts.empty()) {
-    glUniform1i(m_locUseTexture, 0);
-    glBufferData(GL_ARRAY_BUFFER,
-                 static_cast<GLsizeiptr>(m_solidVerts.size() * sizeof(Vertex)),
-                 m_solidVerts.data(), GL_STREAM_DRAW);
-    glDrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(m_solidVerts.size()));
-  }
-
-  // Pass 2: textured glyph quads.
-  if (!m_glyphVerts.empty()) {
+  if (texture) {
     glActiveTexture(GL_TEXTURE0);
-    glBindTexture(GL_TEXTURE_2D, m_atlasTex);
-    glUniform1i(m_locUseTexture, 1);
-    glBufferData(GL_ARRAY_BUFFER,
-                 static_cast<GLsizeiptr>(m_glyphVerts.size() * sizeof(Vertex)),
-                 m_glyphVerts.data(), GL_STREAM_DRAW);
-    glDrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(m_glyphVerts.size()));
+    glBindTexture(GL_TEXTURE_2D, texture);
   }
-
+  glUniform1i(m_locUseTexture, texture != 0);
+  glBufferData(GL_ARRAY_BUFFER,
+               static_cast<GLsizeiptr>(vertices.size() * sizeof(Vertex)),
+               vertices.data(), GL_STREAM_DRAW);
+  glDrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(vertices.size()));
   glBindVertexArray(0);
   glUseProgram(0);
+}
+
+void TerminalGLRenderer::DrawBackgrounds() {
+  m_solidVertsHWM = std::max(m_solidVertsHWM, m_solidVerts.size());
+  DrawQuads(m_solidVerts, 0);
+  m_solidVerts.clear();
+}
+
+void TerminalGLRenderer::DrawGlyphs() {
+  m_glyphVertsHWM = std::max(m_glyphVertsHWM, m_glyphVerts.size());
+  DrawQuads(m_glyphVerts, m_atlasTex);
+  m_glyphVerts.clear();
+}
+
+void TerminalGLRenderer::EndFrame() {
+  DrawBackgrounds();
+  DrawGlyphs();
+}
+
+void TerminalGLRenderer::DrawImage(const terminal::KittyDraw &draw, int yOffset,
+                                   const wxTerminalTheme &theme) {
+  const auto &image = draw.image;
+  const bool indexed = image->format <= 16;
+  unsigned texture = 0;
+  if (!indexed) {
+    const auto it = m_imageTextures.find(image.get());
+    if (it != m_imageTextures.end())
+      texture = it->second.texture;
+  }
+  if (!texture) {
+    auto rgba = image->Rgba(theme);
+    for (std::size_t i = 0; i < rgba.size(); i += 4) {
+      const unsigned alpha = rgba[i + 3];
+      for (unsigned c = 0; c < 3; ++c)
+        rgba[i + c] = (rgba[i + c] * alpha + 127) / 255;
+    }
+    glGenTextures(1, &texture);
+    if (!texture)
+      return;
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, texture);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, image->width, image->height, 0,
+                 GL_RGBA, GL_UNSIGNED_BYTE, rgba.data());
+    if (!indexed)
+      m_imageTextures.emplace(image.get(), ImageTexture{image, texture});
+  }
+  const auto &dst = draw.destination;
+  const auto &src = draw.source;
+  std::vector<Vertex> quad;
+  quad.reserve(6);
+  PushQuad(quad, dst.m_x, dst.m_y + yOffset, dst.m_width, dst.m_height,
+           src.m_x / image->width, src.m_y / image->height,
+           (src.m_x + src.m_width) / image->width,
+           (src.m_y + src.m_height) / image->height, 1, 1, 1, 1);
+  DrawQuads(quad, texture);
+  if (indexed)
+    glDeleteTextures(1, &texture);
 }
 
 #endif // USE_OPENGL

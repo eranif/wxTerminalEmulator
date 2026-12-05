@@ -11,11 +11,18 @@
 
 #include <chrono>
 #include <cstdint>
+#include <memory>
 #include <unordered_map>
 #include <vector>
 #include <wx/colour.h>
 #include <wx/font.h>
 #include <wx/string.h>
+
+struct wxTerminalTheme;
+namespace terminal {
+struct KittyDraw;
+struct KittyImage;
+}
 
 /**
  * @brief GPU glyph-atlas renderer for the terminal grid.
@@ -87,6 +94,10 @@ public:
 
   /// Upload the queued geometry and issue the batched draw calls.
   void EndFrame();
+  void DrawBackgrounds();
+  void DrawGlyphs();
+  void DrawImage(const terminal::KittyDraw &image, int yOffset,
+                 const wxTerminalTheme &theme);
 
   /// Call after EndFrame(). When the atlas is full (some glyphs were not
   /// drawn), grow it, or clear it once it has its largest size (at most once
@@ -132,6 +143,7 @@ private:
   void PushQuad(std::vector<Vertex> &out, float x, float y, float w, float h,
                 float u0, float v0, float u1, float v1, float r, float g,
                 float b, float a);
+  void DrawQuads(const std::vector<Vertex> &vertices, unsigned texture);
 
   // GL handles (0 == uninitialized).
   unsigned int m_program{0};
@@ -158,6 +170,11 @@ private:
   float m_bgR{0}, m_bgG{0}, m_bgB{0};
   std::vector<Vertex> m_solidVerts;
   std::vector<Vertex> m_glyphVerts;
+  struct ImageTexture {
+    std::weak_ptr<const terminal::KittyImage> image;
+    unsigned texture;
+  };
+  std::unordered_map<const terminal::KittyImage *, ImageTexture> m_imageTextures;
   std::size_t m_solidVertsHWM{0};
   std::size_t m_glyphVertsHWM{0};
 
