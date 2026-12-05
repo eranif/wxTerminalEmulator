@@ -179,9 +179,9 @@ struct tsm_vte {
 	tsm_vte_apc_cb apc_cb;
 	void *apc_data;
 	size_t apc_len;
+	size_t apc_capacity;
 	bool apc_invalid;
-	/* A Kitty graphics chunk is at most 4096 bytes, plus its header. */
-	char apc_arg[8192];
+	char *apc_arg;
 	tsm_vte_reset_cb reset_cb;
 	void *reset_data;
 	unsigned int cell_width, cell_height;
@@ -580,6 +580,7 @@ void tsm_vte_unref(struct tsm_vte *vte)
 
 	llog_debug(vte, "destroying vte object");
 	free(vte->palette_name);
+	free(vte->apc_arg);
 	tsm_screen_unref(vte->con);
 	tsm_utf8_mach_free(vte->mach);
 	free(vte->custom_palette_storage);
@@ -2653,6 +2654,34 @@ static void cancel_apc(struct tsm_vte *vte)
 	finish_apc(vte);
 }
 
+static void collect_apc(struct tsm_vte *vte, uint32_t raw)
+{
+	/* Allow 128 KiB graphics chunks and leave room for the header. */
+	const size_t limit = 128 * 1024 + 4096;
+
+	if (!vte->apc_cb || vte->apc_invalid)
+		return;
+	if (raw < 0x20 || raw > 0x7e || vte->apc_len == limit) {
+		vte->apc_invalid = true;
+		return;
+	}
+	if (vte->apc_len == vte->apc_capacity) {
+		size_t capacity = vte->apc_capacity ? vte->apc_capacity * 2 : 512;
+		char *buffer;
+
+		if (capacity > limit)
+			capacity = limit;
+		buffer = realloc(vte->apc_arg, capacity);
+		if (!buffer) {
+			vte->apc_invalid = true;
+			return;
+		}
+		vte->apc_arg = buffer;
+		vte->apc_capacity = capacity;
+	}
+	vte->apc_arg[vte->apc_len++] = raw;
+}
+
 static void parse_data(struct tsm_vte *vte, uint32_t raw)
 {
 	if (vte->state == STATE_APC_ESC) {
@@ -2676,11 +2705,7 @@ static void parse_data(struct tsm_vte *vte, uint32_t raw)
 			cancel_apc(vte);
 			return;
 		default:
-			if (raw < 0x20 || raw > 0x7e ||
-			    vte->apc_len == sizeof(vte->apc_arg))
-				vte->apc_invalid = true;
-			else if (!vte->apc_invalid && vte->apc_cb)
-				vte->apc_arg[vte->apc_len++] = raw;
+			collect_apc(vte, raw);
 			return;
 		}
 	}

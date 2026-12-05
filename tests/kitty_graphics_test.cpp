@@ -69,7 +69,7 @@ void ParserAndQuery() {
   s.reply.clear();
   s.core.PutData("\033_Ga=q,i=3,s=1,v=1;AAAA\030x");
   s.core.PutData("\033_ignored\033\\");
-  s.core.PutData("\033_G" + std::string(9000, 'x') + "\033\\y");
+  s.core.PutData("\033_G" + std::string(132 * 1024, 'x') + "\033\\y");
   CHECK(s.reply.empty());
   CHECK(s.core.Cursor() == wxPoint(4, 0));
 }
@@ -174,6 +174,39 @@ void Formats() {
   CHECK(s.Send("m=0;AAAA").find("EINVAL") != std::string::npos);
 }
 
+void IcatStream() {
+  Session s;
+  // Ubuntu 24.04's icat repeats a=T and q=2 on every chunk and omits m
+  // on the final chunk. The first 4096 characters encode 3072 RGB bytes.
+  CHECK(s.Send("a=T,q=2,f=24,m=1,C=1,s=32,v=33;" +
+               std::string(4096, 'A')).empty());
+  CHECK(s.Visible().empty());
+  CHECK(s.Send("a=T,q=2;" + std::string(128, 'A')).empty());
+  auto draws = s.Visible();
+  CHECK(draws.size() == 1);
+  if (draws.size() == 1)
+    CHECK(draws.front().image->pixels.size() == 32 * 33 * 3);
+
+  // Newer icat versions use larger chunks and omit Base64 padding.
+  s.core.Reset();
+  CHECK(s.Send("a=T,q=2,m=1,C=1,s=257,v=97;" +
+               std::string(128 * 1024, 'A')).empty());
+  CHECK(s.Visible().empty());
+  CHECK(s.Send("a=T,q=2;" + std::string(1883, 'A')).empty());
+  draws = s.Visible();
+  CHECK(draws.size() == 1);
+  if (draws.size() == 1)
+    CHECK(draws.front().image->pixels.size() == 257 * 97 * 4);
+  CHECK(s.Send("a=q,i=9,s=1,v=1;AAAA/w") == Command("i=9;OK"));
+  CHECK(s.Send("a=q,i=9,f=16,s=1,v=1;+H8") == Command("i=9;OK"));
+  CHECK(s.Send("a=q,i=9,s=1,v=1;AAAA/wAAB").find("EINVAL") !=
+        std::string::npos);
+  CHECK(s.Send("a=q,i=9,s=1,v=1,m=1;AAAA/w").find("EINVAL") !=
+        std::string::npos);
+  CHECK(s.Send("a=T,i=9,f=24,s=2,v=1,m=1;AAAA").empty());
+  CHECK(s.Send("a=t;AAAA").find("EINVAL") != std::string::npos);
+}
+
 void ScrollAndErase() {
   Session s;
   CHECK(s.Send("a=T,i=1,s=1,v=1,C=1,c=4,r=2;AAAA/w==") == Command("i=1;OK"));
@@ -240,6 +273,7 @@ int main() {
   ParserAndQuery();
   TransferAndPlacement();
   Formats();
+  IcatStream();
   ScrollAndErase();
   LayerOrderAndClipping();
   return failures ? 1 : 0;

@@ -25,7 +25,7 @@ constexpr unsigned kMaxDimension = 8192;
 constexpr unsigned kMaxCells = 8192;
 constexpr std::size_t kMaxImages = 1024;
 constexpr std::size_t kMaxPlacements = 1024;
-constexpr std::size_t kMaxChunk = 4096;
+constexpr std::size_t kMaxChunk = 128 * 1024;
 constexpr char kInvalid[] = "EINVAL:Invalid graphics command";
 constexpr char kMissing[] = "ENOENT:Image not found";
 constexpr char kUnsupported[] = "ENOTSUP:Graphics feature not supported";
@@ -490,8 +490,12 @@ std::string KittyGraphics::Handle(std::string_view apc) {
 
   auto upload = std::move(m_upload);
   if (upload) {
+    // icat repeats the action even though the first chunk sets it.
+    if (cmd.keys.contains('a') &&
+        action != upload->command.Char('a', 't'))
+      return upload->command.Reply(kInvalid);
     if (std::any_of(cmd.keys.begin(), cmd.keys.end(), [](const auto &key) {
-          return key.first != 'm' && key.first != 'q';
+          return key.first != 'm' && key.first != 'q' && key.first != 'a';
         }))
       return upload->command.Reply(kInvalid);
     if (cmd.keys.contains('q'))
@@ -511,18 +515,31 @@ std::string KittyGraphics::Handle(std::string_view apc) {
   if ((format != 8 && format != 16 && format != 24 && format != 32 &&
        format != 100) || first.Char('o', 'z') != 'z')
     return first.Reply(kUnsupported);
-  if (payload.size() > kMaxChunk || payload.size() % 4 ||
-      (upload->padded && !payload.empty()))
+  if (payload.size() > kMaxChunk || (upload->padded && !payload.empty()))
     return first.Reply(kInvalid);
+  const auto remainder = payload.size() % 4;
   const auto padding = payload.find('=');
+  if (remainder == 1 ||
+      (remainder && (cmd.Get('m') || padding != payload.npos)))
+    return first.Reply(kInvalid);
   if (padding != payload.npos &&
       (payload.size() - padding > 2 ||
        payload.find_first_not_of('=', padding) != payload.npos))
     return first.Reply(kInvalid);
   if (!payload.empty()) {
-    const auto chunk = wxBase64Decode(payload.data(), payload.size());
-    const auto padCount = padding == payload.npos ? 0 : payload.size() - padding;
-    if (chunk.GetDataLen() != payload.size() / 4 * 3 - padCount)
+    // wxBase64Decode requires complete groups of four. Recent icat versions
+    // omit the trailing '=' characters from the last group.
+    std::string padded;
+    auto encoded = payload;
+    auto padCount = padding == payload.npos ? 0 : payload.size() - padding;
+    if (remainder) {
+      padCount = 4 - remainder;
+      padded = payload;
+      padded.append(padCount, '=');
+      encoded = padded;
+    }
+    const auto chunk = wxBase64Decode(encoded.data(), encoded.size());
+    if (chunk.GetDataLen() != encoded.size() / 4 * 3 - padCount)
       return first.Reply(kInvalid);
     if (upload->bytes.size() + chunk.GetDataLen() > kImageLimit)
       return first.Reply(kNoSpace);
