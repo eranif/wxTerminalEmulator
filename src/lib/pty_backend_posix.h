@@ -4,12 +4,15 @@
 
 #include <atomic>
 #include <condition_variable>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <thread>
 #include <vector>
 
 namespace terminal {
+
+class PtyChildReaper;
 
 class PosixPtyBackend final : public PtyBackend {
 public:
@@ -38,6 +41,7 @@ private:
   std::condition_variable m_cv;
   std::vector<char> m_writeBuffer;
   OutputCallback m_onOutput;
+  std::shared_ptr<PtyChildReaper> m_childReaper;
 
   int m_masterFd{-1};
   pid_t m_childPid{-1};

@@ -3,13 +3,17 @@
 #include <algorithm>
 #include <cctype>
 #include <cerrno>
+#include <chrono>
+#include <condition_variable>
 #include <cstddef>
 #include <cstdlib>
 #include <cstring>
-#include <memory>
 #include <limits>
+#include <memory>
+#include <mutex>
 #include <sstream>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "terminal_event.h"
@@ -36,6 +40,98 @@ extern char **environ;
 #endif
 
 namespace terminal {
+
+// Keep ownership of stopped PTY children until they are reaped. Poll each
+// specific PID so other children and other process owners are unaffected.
+class PtyChildReaper {
+public:
+  PtyChildReaper() : m_worker([this] { Run(); }) {}
+
+  ~PtyChildReaper() {
+    {
+      std::lock_guard lock(m_mutex);
+      m_shutdownDeadline = Clock::now() + std::chrono::seconds(1);
+    }
+    m_wakeup.notify_one();
+    m_worker.join();
+  }
+
+  void Enqueue(pid_t pid) {
+    {
+      std::lock_guard lock(m_mutex);
+      m_children.push_back(Child{pid});
+    }
+    m_wakeup.notify_one();
+  }
+
+private:
+  using Clock = std::chrono::steady_clock;
+  enum class Phase { Pending, HangupSent, KillSent };
+  struct Child {
+    pid_t pid;
+    Phase phase = Phase::Pending;
+    Clock::time_point deadline{};
+  };
+
+  bool TryReapChild(Child &child, Clock::time_point now) {
+    pid_t result;
+    do {
+      result = waitpid(child.pid, nullptr, WNOHANG);
+    } while (result == -1 && errno == EINTR);
+    if (result == child.pid || (result == -1 && errno == ECHILD)) {
+      return true;
+    }
+    if (result == 0 && child.phase == Phase::Pending) {
+      kill(child.pid, SIGHUP);
+      child.phase = Phase::HangupSent;
+      child.deadline = now + std::chrono::milliseconds(250);
+    } else if (result == 0 && child.phase == Phase::HangupSent &&
+               now >= child.deadline) {
+      kill(child.pid, SIGKILL);
+      child.phase = Phase::KillSent;
+    }
+    return false;
+  }
+
+  void Run() {
+    std::unique_lock lock(m_mutex);
+    while (true) {
+      m_wakeup.wait(lock, [this] {
+        return m_shutdownDeadline.has_value() || !m_children.empty();
+      });
+      const auto now = Clock::now();
+      if (m_children.empty() ||
+          (m_shutdownDeadline && now >= *m_shutdownDeadline)) {
+        return;
+      }
+      for (auto child = m_children.begin(); child != m_children.end();) {
+        if (TryReapChild(*child, now)) {
+          child = m_children.erase(child);
+        } else {
+          ++child;
+        }
+      }
+      if (!m_children.empty()) {
+        auto nextPoll = Clock::now() + std::chrono::milliseconds(20);
+        if (m_shutdownDeadline) {
+          nextPoll = std::min(nextPoll, *m_shutdownDeadline);
+        }
+        m_wakeup.wait_until(lock, nextPoll);
+      }
+    }
+  }
+
+  std::mutex m_mutex;
+  std::condition_variable m_wakeup;
+  std::vector<Child> m_children;
+  std::optional<Clock::time_point> m_shutdownDeadline;
+  std::thread m_worker;
+};
+
+static std::shared_ptr<PtyChildReaper> GetPtyChildReaper() {
+  static const auto reaper = std::make_shared<PtyChildReaper>();
+  return reaper;
+}
 
 // Split a command string into argv tokens. Tokens are separated by whitespace.
 // Text in single or double quotes stays in one token (the quotes are removed),
@@ -132,6 +228,7 @@ bool PosixPtyBackend::Start(const std::string &command,
   ws.ws_col = 120;
   ws.ws_row = 30;
 
+  m_childReaper = GetPtyChildReaper();
   pid_t pid = forkpty(&m_masterFd, nullptr, nullptr, &ws);
   if (pid < 0) {
     if (m_onOutput)
@@ -219,7 +316,10 @@ void PosixPtyBackend::SendBreak() {
 }
 
 void PosixPtyBackend::Stop() {
-  m_running = false;
+  {
+    std::lock_guard lock(m_mutex);
+    m_running = false;
+  }
   m_cv.notify_all();
 
   if (m_readerThread.joinable())
@@ -233,9 +333,7 @@ void PosixPtyBackend::Stop() {
   }
 
   if (m_childPid > 0) {
-    kill(m_childPid, SIGHUP);
-    int status = 0;
-    waitpid(m_childPid, &status, WNOHANG);
+    m_childReaper->Enqueue(m_childPid);
     m_childPid = -1;
   }
 }
@@ -309,12 +407,19 @@ void PosixPtyBackend::WriterThread() {
         TLOG_TRACE() << "Writing data to child process: " << remaining
                      << " bytes" << std::endl;
       }
-      while (remaining > 0) {
+      while (remaining > 0 && m_running) {
         ssize_t n = write(m_masterFd, p, remaining);
         if (n > 0) {
           p += n;
           remaining -= static_cast<size_t>(n);
-        } else if (n < 0 && errno != EAGAIN && errno != EINTR) {
+        } else if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+          pollfd writable{m_masterFd, POLLOUT, 0};
+          const int ready = poll(&writable, 1, 50);
+          if ((ready < 0 && errno != EINTR) ||
+              (writable.revents & (POLLHUP | POLLERR | POLLNVAL))) {
+            break;
+          }
+        } else if (n == 0 || errno != EINTR) {
           break;
         }
       }
