@@ -786,6 +786,11 @@ void GlyphTabBar::LayoutTabs() {
     if (item.header) {
       Group *group = FindGroup(item.index);
       group->info.rect = item.rect;
+      // The area that reacts to the mouse is known now, not only after the
+      // next paint: GroupAt() must find the header between a layout and the
+      // paint that follows it (a wheel event lays out the bar without a paint).
+      group->info.chip =
+          m_painter->GetGroupHeaderRect(this, item.rect, GetInnerSide());
       group->placed = true;
       group->spanStart = position;
       group->spanEnd = position + sizes[k];

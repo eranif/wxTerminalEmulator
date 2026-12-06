@@ -222,6 +222,12 @@ public:
   // take.
   void DrawGroupLine(wxDC &dc, wxWindow *wnd, const wxRect &span,
                      const wxColour &colour, wxDirection inner);
+  // The part of the row @p row that the header of a group takes (see
+  // DrawGroupHeader()): the whole row in a vertical bar, the small tab in a
+  // horizontal one. It is the area that reacts to the mouse (group.chip).
+  // GlyphTabBar sets it in its layout, so it is right also before a paint.
+  wxRect GetGroupHeaderRect(wxWindow *wnd, const wxRect &row,
+                            wxDirection inner) const;
   // The height of the header of a group (see DrawGroupHeader()): the row in a
   // vertical bar, the small tab in a horizontal one.
   int GetGroupHeaderHeight(wxWindow *wnd);

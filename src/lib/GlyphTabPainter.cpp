@@ -848,20 +848,13 @@ static void DrawGroupIndicator(wxDC &dc, const wxRect &rect, bool collapsed,
   }
 }
 
-void GlyphTabPainter::DrawGroupHeader(wxDC &dc, wxWindow *wnd,
-                                      GlyphGroupInfo &group, const wxRect &row,
-                                      wxDirection inner) {
-  wxDCClipper clip(dc, row);
-  // The colour of the group and an outline of it. In a vertical bar, a plain
-  // rectangle: the whole row. In a horizontal bar, a small tab: its corners
-  // are rounded on the outer side, its side @p inner is next to the pages, and
-  // there is a small gap between it and the tabs next to it. All of it reacts
-  // to the mouse.
+wxRect GlyphTabPainter::GetGroupHeaderRect(wxWindow *wnd, const wxRect &row,
+                                           wxDirection inner) const {
+  // In a vertical bar, a plain rectangle: the whole row. In a horizontal bar,
+  // a small tab as high as it needs, on the side next to the pages like the
+  // tabs, with a small gap between it and the tabs next to it.
   wxRect rect = row;
-  const bool horizontal = IsHorizontal(inner);
-  if (horizontal) {
-    const int gap = GlyphFromDIP(wnd, kHeaderGap);
-    // As high as it needs, on the side next to the pages, like the tabs.
+  if (IsHorizontal(inner)) {
     const int height = HeaderTabHeight(wnd);
     if (rect.height > height) {
       if (inner == wxBOTTOM) {
@@ -869,8 +862,20 @@ void GlyphTabPainter::DrawGroupHeader(wxDC &dc, wxWindow *wnd,
       }
       rect.height = height;
     }
-    rect.Deflate(gap, 0);
+    rect.Deflate(GlyphFromDIP(wnd, kHeaderGap), 0);
   }
+  return rect;
+}
+
+void GlyphTabPainter::DrawGroupHeader(wxDC &dc, wxWindow *wnd,
+                                      GlyphGroupInfo &group, const wxRect &row,
+                                      wxDirection inner) {
+  wxDCClipper clip(dc, row);
+  // The colour of the group and an outline of it, in the part of the row that
+  // GetGroupHeaderRect() gives. In a horizontal bar it is a small tab: its
+  // corners are rounded on the outer side. All of it reacts to the mouse.
+  const wxRect rect = GetGroupHeaderRect(wnd, row, inner);
+  const bool horizontal = IsHorizontal(inner);
   group.rect = row;
   group.chip = rect;
   const wxColour colour = GetGroupColour(group.colour);
