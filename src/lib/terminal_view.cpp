@@ -3376,7 +3376,8 @@ void wxTerminalViewCtrl::OnCharHook(wxKeyEvent &evt) {
   if (key == WXK_RETURN || key == WXK_NUMPAD_ENTER) {
     if (evt.ShiftDown()) {
 #ifdef __WXMSW__
-      if (evt.GetModifiers() == wxMOD_SHIFT && m_core.IsWin32InputMode()) {
+      if (m_useWindowsShiftEnter && evt.GetModifiers() == wxMOD_SHIFT &&
+          m_core.IsWin32InputMode()) {
         // The high word of the native key flags holds the scan code and the
         // extended-key bit, which distinguishes the keypad Enter key.
         const unsigned int keyFlags = evt.GetRawKeyFlags() >> 16;
