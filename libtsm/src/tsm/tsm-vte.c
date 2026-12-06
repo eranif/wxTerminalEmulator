@@ -2025,9 +2025,6 @@ static void csi_mode(struct tsm_vte *vte, bool set)
 			/* the notifications are about the changes from now on */
 			vte->theme_dark = vte_background_is_dark(vte);
 			continue;
-		case 9001: /* Win32 input mode */
-			set_reset_flag(vte, set, TSM_VTE_FLAG_WIN32_INPUT_MODE);
-			continue;
 		default:
 			llog_debug(vte, "unknown DEC %set-Mode %d",
 				   set?"S":"Res", vte->csi_argv[i]);

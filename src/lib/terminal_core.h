@@ -251,7 +251,6 @@ public:
   // (DECCKM, ESC[?1h). When set, cursor/Home/End keys must be transmitted
   // as SS3 sequences (ESC O A) instead of CSI (ESC [ A).
   bool IsCursorKeyMode() const;
-  bool IsWin32InputMode() const;
 
   // True while the program uses the alternate screen (tmux, vim, less...).
   // The scrollback holds the lines of the main screen then, not the lines of

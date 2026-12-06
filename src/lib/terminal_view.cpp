@@ -3375,24 +3375,18 @@ void wxTerminalViewCtrl::OnCharHook(wxKeyEvent &evt) {
 
   if (key == WXK_RETURN || key == WXK_NUMPAD_ENTER) {
     if (evt.ShiftDown()) {
+      // A new line without submitting, for TUI prompts.
 #ifdef __WXMSW__
-      if (m_useWindowsShiftEnter && evt.GetModifiers() == wxMOD_SHIFT &&
-          m_core.IsWin32InputMode()) {
-        // The high word of the native key flags holds the scan code and the
-        // extended-key bit, which distinguishes the keypad Enter key.
-        const unsigned int keyFlags = evt.GetRawKeyFlags() >> 16;
-        const unsigned int scanCode = keyFlags & 0xff;
-        const unsigned int modifiers =
-            SHIFT_PRESSED | ((keyFlags & 0x100) ? ENHANCED_KEY : 0);
-        // ConPTY expects CSI Vk;Sc;Uc;Kd;Cs;Rc_. Send a press and release.
-        const std::string prefix = "\x1b[" + std::to_string(VK_RETURN) + ";" +
-                                   std::to_string(scanCode) + ";13;";
-        const std::string suffix = ";" + std::to_string(modifiers) + ";1_";
-        SendInput(prefix + "1" + suffix + prefix + "0" + suffix);
-        return;
-      }
-#endif
+      // ConPTY reports "\n" as Ctrl+Enter, which some apps (e.g. Codex) do
+      // not bind. ESC CR arrives as Alt+Enter, which they take as a new line.
+      //
+      // Do not send win32-input-mode sequences (CSI Vk;Sc;Uc;Kd;Cs;Rc _) for
+      // this key. After the first one ConPTY expects every key in that format
+      // and stops reading a trailing ESC as the Escape key or Alt+key.
+      SendInput("\x1b\r");
+#else
       SendInput("\n");
+#endif
     } else {
       SendEnter();
     }

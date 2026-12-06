@@ -126,10 +126,6 @@ public:
 
   static bool IsOpenGLEnabled();
 
-  /// On Windows, send native Shift+Enter events when ConPTY requests them.
-  /// Disabled by default. Shift+Enter sends a line feed when disabled.
-  void UseWindowsShiftEnter(bool enable) { m_useWindowsShiftEnter = enable; }
-
   // Helper methods for sending special characters
   void SendEnter();
   void SendTab();
@@ -928,7 +924,6 @@ private:
   Strip m_footer;
   std::vector<wxString> m_pendingCommands;
   bool m_backendReady{false};
-  bool m_useWindowsShiftEnter{false};
   OutputCallback m_outputCallback{nullptr};
   KeyEventFilter m_keyEventFilter{nullptr};
   TextClickedFilter m_textClickedFilter{nullptr};
