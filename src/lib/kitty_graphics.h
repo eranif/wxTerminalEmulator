@@ -54,7 +54,8 @@ private:
   };
 
   Image *FindImage(uint32_t id, uint32_t number);
-  const char *CheckPlacement(const KittyImage &image, const Command &cmd) const;
+  const char *CheckPlacement(const KittyImage &image, const Command &cmd,
+                             uint32_t imageId) const;
   void Place(const Image &image, const Command &cmd);
   void TagPlacementRow(Placements::iterator placement, uint64_t tag);
   Placements::iterator RemovePlacement(Placements::iterator placement);
@@ -63,6 +64,8 @@ private:
   void Erase(uint64_t tag);
   bool MakeRoom(std::size_t bytes, uint32_t replacing);
   wxRect2DDouble Destination(const Placement &placement) const;
+  void AppendVirtualDraws(unsigned start, unsigned rows,
+                          std::vector<KittyDraw> &result) const;
 
   tsm_screen *m_screen;
   wxSize m_cell{1, 1};

@@ -159,6 +159,11 @@ typedef uint_fast32_t tsm_age_t;
  * therefore do not want libtsm to invert the glyph beneath it. */
 #define TSM_SCREEN_BEAM_CURSOR	0x80
 
+#define TSM_KITTY_PLACEHOLDER 0x10eeee
+#define TSM_KITTY_MARK_BITS 9
+#define TSM_KITTY_INDEXED_COLOR 0x1000000u
+#define TSM_KITTY_RGB_COLOR 0x2000000u
+
 struct tsm_screen_attr {
 	int8_t fccode;			/* foreground color code or <0 for rgb */
 	int8_t bccode;			/* background color code or <0 for rgb */
@@ -175,6 +180,9 @@ struct tsm_screen_attr {
 	unsigned int inverse : 1;	/* inverse colors */
 	unsigned int protect : 1;	/* cannot be erased */
 	unsigned int blink : 1;		/* blinking character */
+	unsigned int fg_palette_index : 8; /* original SGR 38 index for 16-255 */
+	uint32_t underline_color;	/* encoded color for Kitty placement IDs */
+	uint32_t kitty_marks;		/* up to three 1-based diacritic indexes */
 };
 
 typedef int (*tsm_screen_draw_cb) (struct tsm_screen *con,
@@ -216,6 +224,13 @@ void tsm_screen_get_row_tags(struct tsm_screen *con, unsigned int start,
 typedef void (*tsm_screen_row_erase_cb)(uint64_t tag, void *data);
 void tsm_screen_set_row_erase_cb(struct tsm_screen *con,
 				tsm_screen_row_erase_cb cb, void *data);
+typedef void (*tsm_screen_kitty_placeholder_cb)(unsigned int col,
+	unsigned int row, const struct tsm_screen_attr *attr, void *data);
+/* Visit placeholders left to right in the active screen or scrollback.
+ * start is an absolute buffer row, and callback rows are relative to start. */
+void tsm_screen_visit_kitty_placeholders(struct tsm_screen *con,
+	unsigned int start, unsigned int count,
+	tsm_screen_kitty_placeholder_cb cb, void *data);
 
 void tsm_screen_sb_up(struct tsm_screen *con, unsigned int num);
 void tsm_screen_sb_down(struct tsm_screen *con, unsigned int num);

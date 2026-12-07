@@ -545,9 +545,9 @@ Both renderers support PNG, RGB, RGBA, and indexed color images. Images can be
 sent in chunks, compressed with zlib, cropped, and layered with text. They
 follow the text into scrollback.
 
-The current implementation covers static images sent through the terminal
-stream. File and shared-memory transfers, animations, Unicode placeholders,
-and relative placements are unsupported.
+Static images sent through the terminal stream support fixed placements and
+virtual placements with Unicode placeholders. File and shared-memory
+transfers, animations, and relative placements are unsupported.
 
 To check the display in GlyphT, run this in a shell with `printf`. It should
 draw a red square two rows high.

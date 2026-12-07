@@ -53,7 +53,8 @@ void ParserAndQuery() {
   CHECK(s.core.Cursor() == wxPoint(2, 0));
   CHECK(s.Visible().empty());
   CHECK(s.Send("a=p,i=31").find("ENOENT") != std::string::npos);
-  CHECK(s.Send("a=q,i=4,e=T,C=1,U=1,f=8,t=f") == Command("i=4,e=T,C=1,f=8;OK"));
+  CHECK(s.Send("a=q,i=4,e=T,C=1,U=1,f=8,t=f") ==
+        Command("i=4,e=T,C=1,U=1,f=8;OK"));
   CHECK(s.Send("a=q,i=4,e=f") == Command("i=4;OK"));
   CHECK(s.Send("a=q,i=4,t=f;L2V0Yy9wYXNzd2Q=").find("ENOTSUP") !=
         std::string::npos);
@@ -65,6 +66,11 @@ void ParserAndQuery() {
   s.reply.clear();
   s.core.PutData("\033[14t\033[16t");
   CHECK(s.reply == "\033[4;64;64t\033[6;16;8t");
+  s.reply.clear();
+  for (char byte : std::string("\033[>q\033[>0q\033[>1q\033[0q"))
+    s.core.PutData(std::string(1, byte));
+  CHECK(s.reply ==
+        "\033P>|wxTerminalEmulator\033\\\033P>|wxTerminalEmulator\033\\");
 
   s.reply.clear();
   s.core.PutData("\033_Ga=q,i=3,s=1,v=1;AAAA\030x");
@@ -172,6 +178,17 @@ void Formats() {
   CHECK(s.Send("m=0;") == Command("i=9;OK"));
   CHECK(s.Send("a=q,i=9,s=1,v=1,m=1;AAAA/w==").empty());
   CHECK(s.Send("m=0;AAAA").find("EINVAL") != std::string::npos);
+
+  s.core.Reset();
+  CHECK(s.Send("a=T,q=2,i=44,f=100,U=1;" + base64(pngBytes, pngSize)).empty());
+  s.core.PutData("\033[38;5;44m\U0010EEEE");
+  draws = s.Visible();
+  CHECK(draws.size() == 1);
+  if (draws.size() == 1) {
+    CHECK(draws[0].destination == wxRect2DDouble(0, 4, 8, 8));
+    CHECK((draws[0].image->Rgba(s.core.GetTheme()) ==
+           std::vector<unsigned char>{12, 34, 56, 78}));
+  }
 }
 
 void IcatStream() {
@@ -249,6 +266,78 @@ void ScrollAndErase() {
   CHECK(s.core.ShellStart() == 2);
   CHECK(s.core.Cursor() == wxPoint(4, 3));
   CHECK(s.Visible().size() == 1);
+}
+
+void UnicodePlaceholders() {
+  Session s;
+  const std::string placeholder = "\U0010EEEE";
+  CHECK(s.Send("a=T,i=42,U=1,c=2,r=2,f=24,s=2,v=4;" + std::string(32, 'A')) ==
+        Command("i=42;OK"));
+  CHECK(s.Visible().empty());
+  CHECK(s.core.Cursor() == wxPoint(0, 0));
+  CHECK(s.Send("a=p,i=42,U=2,c=2,r=2").find("ENOTSUP") != std::string::npos);
+
+  // The second cell in each row inherits its image position from the first.
+  const auto cells = "\033[1;3H\033[38;5;42m" + placeholder + "\u0305\u0305" +
+                     placeholder + "\033[2;3H" + placeholder + "\u030D" +
+                     placeholder + "\033[39m";
+  for (char byte : cells)
+    s.core.PutData(std::string(1, byte));
+  CHECK(s.core.Cursor() == wxPoint(4, 1));
+  CHECK(s.core.ViewBufferRow(0)[2].ch == U' ');
+  auto draws = s.Visible();
+  CHECK(draws.size() == 2);
+  if (draws.size() != 2)
+    return;
+  for (unsigned row = 0; row < 2; ++row) {
+    CHECK(draws[row].z == -1);
+    CHECK(draws[row].destination == wxRect2DDouble(16, row * 16, 16, 16));
+    CHECK(draws[row].source == wxRect2DDouble(0, row * 2, 2, 2));
+  }
+
+  s.core.PutData("\033[4;1H\n\n");
+  CHECK(s.Visible().empty());
+  s.core.SetViewStart(0);
+  draws = s.Visible();
+  CHECK(draws.size() == 2);
+  if (draws.size() == 2)
+    CHECK(draws[1].source == wxRect2DDouble(0, 2, 2, 2));
+  CHECK(s.core.ViewBufferRow(0)[2].ch == U' ');
+  s.core.PutData("\033[3J");
+  CHECK(s.Visible().empty());
+}
+
+void UnicodePlaceholderIds() {
+  Session s;
+  const std::string placeholder = "\U0010EEEE";
+  const std::string imageId = "33620483"; // 0x02010203
+  CHECK(s.Send("a=T,q=2,U=1,c=3,r=1,f=24,s=3,v=2,p=513,i=" + imageId + ";" +
+               std::string(24, 'A'))
+            .empty());
+  // Truecolor carries the low 24 bits, the third mark carries the high
+  // byte, and the underline color picks placement 513.
+  s.core.PutData("\033[1;6H\033[38;2;1;2;3m\033[58:2::0:2:1m" + placeholder +
+                 "\u0305\u0305\u030E" + placeholder + "\u0305\u030D" +
+                 placeholder + "\u0305\u030E");
+  auto draws = s.Visible();
+  CHECK(draws.size() == 1);
+  if (draws.size() == 1) {
+    CHECK(draws[0].destination == wxRect2DDouble(40, 0, 24, 16));
+    CHECK(draws[0].source == wxRect2DDouble(0, 0, 3, 2));
+  }
+  CHECK(s.Send("a=d,d=a").empty());
+  CHECK(s.Visible().size() == 1);
+  s.core.PutData("\033[1;6H\033[3X");
+  CHECK(s.Visible().empty());
+  s.core.PutData("\033[1;8H" + placeholder + "\u0305\u030E\u030E");
+  draws = s.Visible();
+  CHECK(draws.size() == 1);
+  if (draws.size() == 1) {
+    CHECK(draws[0].destination == wxRect2DDouble(56, 0, 8, 16));
+    CHECK(draws[0].source == wxRect2DDouble(2, 0, 1, 2));
+  }
+  CHECK(s.Send("a=d,d=i,p=513,i=" + imageId).empty());
+  CHECK(s.Visible().empty());
 }
 
 void LayerOrderAndClipping() {
@@ -432,6 +521,8 @@ int main() {
   Formats();
   IcatStream();
   ScrollAndErase();
+  UnicodePlaceholders();
+  UnicodePlaceholderIds();
   LayerOrderAndClipping();
   TallImageAndCellResize();
   ImageBelowScrollRegion();

@@ -163,5 +163,6 @@ global:
 	tsm_vte_set_cell_size;
 	tsm_screen_tag_row;
 	tsm_screen_get_row_tags;
+	tsm_screen_visit_kitty_placeholders;
 	tsm_screen_set_row_erase_cb;
 } LIBTSM_4_6;

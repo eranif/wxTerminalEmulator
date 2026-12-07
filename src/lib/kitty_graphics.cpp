@@ -240,6 +240,7 @@ struct KittyGraphics::Command {
         supported = supported ||
                     (std::string_view("pxywhXYcr").find(key) != value.npos &&
                      Get(key)) ||
+                    (key == 'U' && Get(key) == 1) ||
                     (key == 'C' && Get(key) == 1) || (key == 'z' && Z());
       }
       if (action == 'd') {
@@ -281,6 +282,7 @@ struct KittyGraphics::Placement {
   std::shared_ptr<KittyImage> image;
   wxRect2DDouble source;
   wxRect2DDouble cellRect;
+  std::optional<wxSize> virtualGrid;
   int z{};
   std::vector<uint64_t> tags;
   std::size_t liveRows{};
@@ -324,9 +326,12 @@ wxRect2DDouble KittyGraphics::Destination(const Placement &p) const {
 }
 
 const char *KittyGraphics::CheckPlacement(const KittyImage &image,
-                                          const Command &cmd) const {
-  if (cmd.Get('U') || cmd.Get('P') || cmd.Get('Q') || cmd.Get('C') > 1)
+                                          const Command &cmd,
+                                          uint32_t imageId) const {
+  if (cmd.Get('U') > 1 || cmd.Get('P') || cmd.Get('Q') || cmd.Get('C') > 1)
     return kUnsupported;
+  if (cmd.Get('U') && !imageId)
+    return kInvalid;
   if (cmd.Get('x') >= image.width || cmd.Get('y') >= image.height ||
       cmd.Get('c') > kMaxCells ||
       cmd.Get('r') > kMaxCells || cmd.Get('X') >= unsigned(m_cell.x) ||
@@ -346,10 +351,28 @@ void KittyGraphics::Place(const Image &image, const Command &cmd) {
   const auto cropW = cmd.Get('w'), cropH = cmd.Get('h');
   p.source = {double(x), double(y), double(cropW ? std::min(w - x, cropW) : w - x),
               double(cropH ? std::min(h - y, cropH) : h - y)};
+  const auto columns = cmd.Get('c'), rows = cmd.Get('r');
+  const bool isVirtual = cmd.Get('U') == 1;
+  if (p.id || isVirtual) {
+    const auto previous = std::find_if(
+        m_placements.begin(), m_placements.end(), [&](const Placement &old) {
+          return old.serial == p.serial && old.id == p.id &&
+                 (p.id || old.virtualGrid);
+        });
+    if (previous != m_placements.end())
+      RemovePlacement(previous);
+  }
+  if (isVirtual) {
+    p.virtualGrid = wxSize(columns, rows);
+    m_placements.push_back(std::move(p));
+    if (m_placements.size() > kMaxPlacements)
+      RemovePlacement(m_placements.begin());
+    return;
+  }
+
   const auto column = std::min(tsm_screen_get_cursor_x(m_screen),
                                tsm_screen_get_width(m_screen) - 1);
   const auto dx = cmd.Get('X'), dy = cmd.Get('Y');
-  const auto columns = cmd.Get('c'), rows = cmd.Get('r');
   const double scaleX = (double(columns) * m_cell.x - dx) / p.source.m_width;
   const double scaleY = (double(rows) * m_cell.y - dy) / p.source.m_height;
   double scale = 1;
@@ -373,14 +396,6 @@ void KittyGraphics::Place(const Image &image, const Command &cmd) {
       columns ? columns : cellSpan(double(dx) / m_cell.x + cellWidth);
   const auto row = tsm_screen_get_cursor_y(m_screen);
   const auto screenHeight = tsm_screen_get_height(m_screen);
-  auto previous = p.id ? std::find_if(m_placements.begin(), m_placements.end(),
-                                      [&](const Placement &old) {
-                                        return old.serial == p.serial &&
-                                               old.id == p.id;
-                                      })
-                       : m_placements.end();
-  if (previous != m_placements.end())
-    RemovePlacement(previous);
   const bool moveCursor = !cmd.Get('C');
   const auto tagCount =
       moveCursor ? height : std::min(height, screenHeight - row);
@@ -539,7 +554,7 @@ std::string KittyGraphics::Handle(std::string_view apc) {
     auto *image = FindImage(cmd.Get('i'), cmd.Get('I'));
     if (!image)
       return cmd.Reply(kMissing);
-    if (const auto *error = CheckPlacement(*image->data, cmd))
+    if (const auto *error = CheckPlacement(*image->data, cmd, image->id))
       return cmd.Reply(error, image->id);
     Place(*image, cmd);
     return cmd.Reply("OK", image->id);
@@ -632,7 +647,7 @@ std::string KittyGraphics::Handle(std::string_view apc) {
     id = m_nextId;
   }
   if (firstAction == 'T') {
-    if (const auto *error = CheckPlacement(*data, first))
+    if (const auto *error = CheckPlacement(*data, first, id))
       return first.Reply(error, id);
   }
   if (!MakeRoom(ImageBytes(*data), id))
@@ -672,6 +687,12 @@ void KittyGraphics::Delete(const Command &cmd) {
   };
   std::vector<uint64_t> removed;
   RemovePlacementsIf([&](const Placement &p) {
+    if (p.virtualGrid) {
+      if (!matchesImage(p.imageId) || (pid && p.id != pid))
+        return false;
+      removed.push_back(p.serial);
+      return true;
+    }
     bool erase = false;
     const auto rect = Destination(p);
     auto atColumn = [&](unsigned column) {
@@ -714,6 +735,148 @@ void KittyGraphics::Delete(const Command &cmd) {
   }
 }
 
+void KittyGraphics::AppendVirtualDraws(unsigned start, unsigned rows,
+                                       std::vector<KittyDraw> &result) const {
+  struct Position {
+    unsigned col{}, row{}, imageCol{}, imageRow{}, highByte{};
+    uint32_t foreground{}, underline{};
+  };
+  struct Run {
+    Position first;
+    const Placement *placement{};
+    unsigned length{};
+  };
+  struct Scan {
+    std::vector<KittyDraw> &draws;
+    wxSize cell;
+    std::unordered_map<uint64_t, const Placement *> placements{};
+    std::optional<Position> previous{};
+    Run run{};
+
+    wxSize Grid(const Placement &p) const {
+      const auto &grid = *p.virtualGrid;
+      return {grid.x ? grid.x : int(std::ceil(p.source.m_width / cell.x)),
+              grid.y ? grid.y : int(std::ceil(p.source.m_height / cell.y))};
+    }
+
+    void Flush() {
+      if (!run.length)
+        return;
+      const auto &p = *run.placement;
+      const auto &pos = run.first;
+      const auto grid = Grid(p);
+      const double gridWidth = double(grid.x) * cell.x;
+      const double gridHeight = double(grid.y) * cell.y;
+      const double scale = std::min(gridWidth / p.source.m_width,
+                                    gridHeight / p.source.m_height);
+      const double width = p.source.m_width * scale;
+      const double height = p.source.m_height * scale;
+      const double left = (gridWidth - width) / 2;
+      const double top = (gridHeight - height) / 2;
+      const double tileX = double(pos.imageCol) * cell.x;
+      const double tileY = double(pos.imageRow) * cell.y;
+      wxRect2DDouble clip(left, top, width, height);
+      clip.Intersect(
+          {tileX, tileY, double(run.length) * cell.x, double(cell.y)});
+      if (clip.m_width > 0 && clip.m_height > 0) {
+        draws.push_back({p.image,
+                         {double(pos.col) * cell.x + clip.m_x - tileX,
+                          double(pos.row) * cell.y + clip.m_y - tileY,
+                          clip.m_width, clip.m_height},
+                         {p.source.m_x + (clip.m_x - left) / scale,
+                          p.source.m_y + (clip.m_y - top) / scale,
+                          clip.m_width / scale, clip.m_height / scale},
+                         -1});
+      }
+      run.length = 0;
+    }
+  } scan{result, m_cell};
+
+  for (const auto &p : m_placements) {
+    if (!p.virtualGrid)
+      continue;
+    const auto key = uint64_t(p.imageId) << 32;
+    scan.placements.try_emplace(key, &p);
+    if (p.id)
+      scan.placements.emplace(key | p.id, &p);
+    else
+      scan.placements[key] = &p;
+  }
+  if (scan.placements.empty())
+    return;
+
+  tsm_screen_visit_kitty_placeholders(
+      m_screen, start, rows,
+      [](unsigned col, unsigned row, const tsm_screen_attr *attr, void *data) {
+        auto &scan = *static_cast<Scan *>(data);
+        constexpr unsigned bits = TSM_KITTY_MARK_BITS;
+        constexpr unsigned mask = (1u << bits) - 1;
+        constexpr uint32_t rgbMask = 0xffffff;
+        const auto marks = attr->kitty_marks;
+        const auto rowMark = marks & mask;
+        const auto colMark = (marks >> bits) & mask;
+        const auto highMark = marks >> (2 * bits);
+
+        uint32_t foreground = 0;
+        if (attr->fccode >= 0 && attr->fccode < 16)
+          foreground = TSM_KITTY_INDEXED_COLOR | uint32_t(attr->fccode);
+        else if (attr->fccode < 0 && attr->fg_palette_index)
+          foreground = TSM_KITTY_INDEXED_COLOR | attr->fg_palette_index;
+        else if (attr->fccode < 0)
+          foreground = TSM_KITTY_RGB_COLOR | (uint32_t(attr->fr) << 16) |
+                       (uint32_t(attr->fg) << 8) | attr->fb;
+
+        Position pos{col,
+                     row,
+                     colMark ? colMark - 1 : 0,
+                     rowMark ? rowMark - 1 : 0,
+                     highMark ? highMark - 1 : 0,
+                     foreground,
+                     attr->underline_color};
+        // Omitted diacritics can inherit their values from the cell to the left.
+        if (const auto &prev = scan.previous;
+            prev && col && prev->col == col - 1 && prev->row == row &&
+            prev->foreground == pos.foreground &&
+            prev->underline == pos.underline &&
+            (!rowMark || prev->imageRow == pos.imageRow)) {
+          if (!rowMark)
+            pos.imageRow = prev->imageRow;
+          if (!colMark)
+            pos.imageCol = prev->imageCol + 1;
+          if (!highMark && pos.imageCol == prev->imageCol + 1)
+            pos.highByte = prev->highByte;
+        }
+        scan.previous = pos;
+        if (pos.highByte > 255)
+          return;
+
+        const auto imageId = (pos.highByte << 24) | (foreground & rgbMask);
+        const auto key = (uint64_t(imageId) << 32) | (pos.underline & rgbMask);
+        const auto placement = scan.placements.find(key);
+        if (placement == scan.placements.end())
+          return;
+        const auto *p = placement->second;
+        const auto grid = scan.Grid(*p);
+        if (pos.imageCol >= unsigned(grid.x) ||
+            pos.imageRow >= unsigned(grid.y))
+          return;
+
+        auto &run = scan.run;
+        // Draw consecutive tiles from the same image row in one operation.
+        if (run.length && run.placement == p && run.first.row == row &&
+            run.first.col + run.length == col &&
+            run.first.imageRow == pos.imageRow &&
+            run.first.imageCol + run.length == pos.imageCol) {
+          ++run.length;
+        } else {
+          scan.Flush();
+          run = {pos, p, 1};
+        }
+      },
+      &scan);
+  scan.Flush();
+}
+
 std::vector<KittyDraw> KittyGraphics::Visible(unsigned start, unsigned rows) const {
   std::vector<KittyDraw> result;
   if (m_placements.empty() || !rows)
@@ -727,7 +890,8 @@ std::vector<KittyDraw> KittyGraphics::Visible(unsigned start, unsigned rows) con
   }
   std::vector<const Placement *> ordered;
   for (const auto &p : m_placements)
-    ordered.push_back(&p);
+    if (!p.virtualGrid)
+      ordered.push_back(&p);
   std::stable_sort(ordered.begin(), ordered.end(),
                    [](const Placement *a, const Placement *b) {
                      return std::pair(a->z, a->imageId) < std::pair(b->z, b->imageId);
@@ -762,6 +926,13 @@ std::vector<KittyDraw> KittyGraphics::Visible(unsigned start, unsigned rows) con
       }
       i = end;
     }
+  }
+  const auto fixedCount = result.size();
+  AppendVirtualDraws(start, rows, result);
+  if (result.size() != fixedCount) {
+    std::inplace_merge(
+        result.begin(), result.begin() + fixedCount, result.end(),
+        [](const KittyDraw &a, const KittyDraw &b) { return a.z < b.z; });
   }
   return result;
 }

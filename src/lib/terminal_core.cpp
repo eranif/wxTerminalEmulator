@@ -58,22 +58,24 @@ ConvertBgColor(const struct tsm_screen_attr *attr) {
                            static_cast<uint32_t>(attr->bb));
 }
 
-static Cell ConvertTsmCell(const struct tsm_screen_cell &tsmCell) {
+static Cell ConvertTsmCell(uint32_t ch, unsigned width,
+                           const tsm_screen_attr &attr) {
+  const bool placeholder = ch == TSM_KITTY_PLACEHOLDER;
   Cell cell;
-  cell.ch = (tsmCell.ch != 0) ? static_cast<char32_t>(tsmCell.ch) : U' ';
-  cell.width = tsmCell.width;
+  cell.ch = (ch && !placeholder) ? static_cast<char32_t>(ch) : U' ';
+  cell.width = width;
 
-  if (tsmCell.attr.bold)
+  if (attr.bold)
     cell.SetBold(true);
-  if (tsmCell.attr.dim)
+  if (attr.dim)
     cell.SetDim(true);
-  if (tsmCell.attr.underline)
+  if (attr.underline && !placeholder)
     cell.SetUnderlined(true);
-  if (tsmCell.attr.inverse)
+  if (attr.inverse)
     cell.SetReverse(true);
 
-  auto fgSpec = ConvertFgColor(&tsmCell.attr);
-  auto bgSpec = ConvertBgColor(&tsmCell.attr);
+  auto fgSpec = placeholder ? std::nullopt : ConvertFgColor(&attr);
+  auto bgSpec = ConvertBgColor(&attr);
   if (fgSpec.has_value() || bgSpec.has_value()) {
     CellColours colours;
     colours.fg = fgSpec;
@@ -496,7 +498,8 @@ void TerminalCore::RefreshScrollbackCache() {
     unsigned int lineLen = lens[r];
     m_sbCache[r].resize(lineLen);
     for (unsigned int c = 0; c < lineLen; ++c) {
-      m_sbCache[r][c] = ConvertTsmCell(buf[r * m_cols + c]);
+      const auto &cell = buf[r * m_cols + c];
+      m_sbCache[r][c] = ConvertTsmCell(cell.ch, cell.width, cell.attr);
     }
   }
 }
@@ -513,7 +516,7 @@ TerminalCore::ConvertScrollbackLine(unsigned int lineIdx) const {
 
   std::vector<Cell> row(len);
   for (unsigned int c = 0; c < len; ++c) {
-    row[c] = ConvertTsmCell(buf[c]);
+    row[c] = ConvertTsmCell(buf[c].ch, buf[c].width, buf[c].attr);
   }
   return row;
 }
@@ -890,29 +893,8 @@ int TerminalCore::TsmDrawCb(struct tsm_screen * /*con*/, uint64_t /*id*/,
   if (posy >= self->m_rows || posx >= self->m_cols)
     return 0;
 
-  Cell cell;
-  cell.ch = (len > 0) ? static_cast<char32_t>(ch[0]) : U' ';
-  cell.width = width;
-
-  if (attr->bold)
-    cell.SetBold(true);
-  if (attr->dim)
-    cell.SetDim(true);
-  if (attr->underline)
-    cell.SetUnderlined(true);
-  if (attr->inverse)
-    cell.SetReverse(true);
-
-  auto fgSpec = ConvertFgColor(attr);
-  auto bgSpec = ConvertBgColor(attr);
-  if (fgSpec.has_value() || bgSpec.has_value()) {
-    CellColours colours;
-    colours.fg = fgSpec;
-    colours.bg = bgSpec;
-    cell.colours = colours;
-  }
-
-  self->m_activeScreen[posy][posx] = cell;
+  self->m_activeScreen[posy][posx] =
+      ConvertTsmCell(len ? ch[0] : 0, width, *attr);
   return 0;
 }
 

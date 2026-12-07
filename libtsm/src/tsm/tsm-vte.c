@@ -496,6 +496,7 @@ static void copy_fcolor(struct tsm_screen_attr *dest,
 			const struct tsm_screen_attr *src)
 {
 	dest->fccode = src->fccode;
+	dest->fg_palette_index = src->fg_palette_index;
 	dest->fr = src->fr;
 	dest->fg = src->fg;
 	dest->fb = src->fb;
@@ -899,6 +900,7 @@ static void reset_state(struct tsm_vte *vte)
 	vte->saved_state.cattr.bold = 0;
 	vte->saved_state.cattr.italic = 0;
 	vte->saved_state.cattr.underline = 0;
+	vte->saved_state.cattr.underline_color = 0;
 	vte->saved_state.cattr.inverse = 0;
 	vte->saved_state.cattr.protect = 0;
 	vte->saved_state.cattr.blink = 0;
@@ -1533,17 +1535,16 @@ static bool sgr_extended_color(struct tsm_vte *vte, unsigned int *pi, int *code,
 	}
 
 	/* a palette colour */
-	if (index > 255) {
+	if (index < 0 || index > 255) {
 		llog_debug(vte, "invalid 256color SGR");
 		return false;
 	}
+	*code = index;
 	if (index < 16) {
 		/* the code of the palette is used as it is */
-		*code = index;
 		*r = *g = *b = 0;
 	} else {
 		lookup_color(vte, index, r, g, b);
-		*code = -1;
 	}
 	return true;
 }
@@ -1570,6 +1571,7 @@ static void csi_attribute(struct tsm_vte *vte)
 			vte->cattr.dim = 0;
 			vte->cattr.italic = 0;
 			vte->cattr.underline = 0;
+			vte->cattr.underline_color = 0;
 			vte->cattr.inverse = 0;
 			vte->cattr.blink = 0;
 			break;
@@ -1720,7 +1722,7 @@ static void csi_attribute(struct tsm_vte *vte)
 			vte->cattr.bccode = TSM_COLOR_WHITE;
 			break;
 		case 59:
-			/* default underline colour: we do not draw it */
+			vte->cattr.underline_color = 0;
 			break;
 		case 38:
 			/* fallthrough */
@@ -1731,18 +1733,18 @@ static void csi_attribute(struct tsm_vte *vte)
 			if (!sgr_extended_color(vte, &i, &code, &cr, &cg, &cb))
 				break;
 			if (val == 58) {
-				/* underline colour: the arguments are read so that
-				 * they are not taken as other attributes, but we do
-				 * not draw it */
-				break;
-			}
-			if (val == 38) {
-				vte->cattr.fccode = code;
+				vte->cattr.underline_color = code >= 0 ?
+					TSM_KITTY_INDEXED_COLOR | (uint32_t)code :
+					TSM_KITTY_RGB_COLOR | ((uint32_t)cr << 16) |
+					((uint32_t)cg << 8) | cb;
+			} else if (val == 38) {
+				vte->cattr.fccode = code < 16 ? code : -1;
+				vte->cattr.fg_palette_index = code >= 16 ? code : 0;
 				vte->cattr.fr = cr;
 				vte->cattr.fg = cg;
 				vte->cattr.fb = cb;
 			} else {
-				vte->cattr.bccode = code;
+				vte->cattr.bccode = code < 16 ? code : -1;
 				vte->cattr.br = cr;
 				vte->cattr.bg = cg;
 				vte->cattr.bb = cb;
@@ -2386,8 +2388,15 @@ static void do_csi(struct tsm_vte *vte, uint32_t data)
 		num = vte->csi_argv[0];
 		tsm_screen_repeat_char(vte->con, num);
 		break;
-	case 'q': /* DECLL - Load LEDs */
+	case 'q':
 		num = vte->csi_argv[0];
+		if (vte->csi_flags == CSI_GT && vte->csi_argc == 1 && num <= 0) {
+			static const char version[] = "\033P>|wxTerminalEmulator\033\\";
+			vte_write(vte, version, sizeof(version) - 1);
+		}
+		if (vte->csi_flags)
+			break;
+		/* DECLL - Load LEDs */
 		if (num <= 0) {
 			vte->led_state = 0;
 		} else if (num == 1) {
