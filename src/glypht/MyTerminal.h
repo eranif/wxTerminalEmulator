@@ -32,6 +32,8 @@ public:
   // Called when this terminal got a progress (OSC 9;4) or a program status
   // (OSC 7501) event. The frame uses it to update its status bar.
   void SetProgressCallback(std::function<void(MyTerminal *)> callback);
+  // Called after this terminal changed the text of its tab.
+  void SetTabTextCallback(std::function<void()> callback);
 
   void SetTabLabel(const wxString &label);
   void ResetTabLabel();
@@ -46,9 +48,11 @@ private:
   // Show the state as an icon on the tab (see TabStatusIcon).
   void SetTabState(wxTerminalProgramState state);
   void NotifyProgress();
+  void SetTabText(const wxString &text);
 
   TabBook *m_notebook{nullptr};
   std::unique_ptr<TabStatusIcon> m_statusIcon;
   std::function<void(MyTerminal *)> m_progressCallback;
+  std::function<void()> m_tabTextCallback;
   wxString m_customLabel;
 };

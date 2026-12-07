@@ -28,6 +28,21 @@ void MyTerminal::SetProgressCallback(
   m_progressCallback = std::move(callback);
 }
 
+void MyTerminal::SetTabTextCallback(std::function<void()> callback) {
+  m_tabTextCallback = std::move(callback);
+}
+
+void MyTerminal::SetTabText(const wxString &text) {
+  int sel = m_notebook->FindPage(GetParent());
+  if (sel == wxNOT_FOUND) {
+    return;
+  }
+  m_notebook->SetPageText(sel, text);
+  if (m_tabTextCallback) {
+    m_tabTextCallback();
+  }
+}
+
 // OSC 9;4: the progress bar of the program. Claude Code stops reporting with
 // OSC 7501 once a session moves to the background
 // (anthropics/claude-code#106772) but still sends OSC 9;4. A bar that is
@@ -93,10 +108,7 @@ void MyTerminal::OnTitleChanged(wxTerminalEvent &event) {
   if (title.empty()) {
     title = _("Terminal");
   }
-  int sel = m_notebook->FindPage(GetParent());
-  if (sel != wxNOT_FOUND) {
-    m_notebook->SetPageText(sel, title);
-  }
+  SetTabText(title);
 }
 
 void MyTerminal::SetTabLabel(const wxString &label) {
@@ -106,10 +118,7 @@ void MyTerminal::SetTabLabel(const wxString &label) {
     return;
   }
   m_customLabel = l;
-  int sel = m_notebook->FindPage(GetParent());
-  if (sel != wxNOT_FOUND) {
-    m_notebook->SetPageText(sel, m_customLabel);
-  }
+  SetTabText(m_customLabel);
 }
 
 void MyTerminal::ResetTabLabel() {
@@ -117,8 +126,5 @@ void MyTerminal::ResetTabLabel() {
     return;
   }
   m_customLabel.clear();
-  int sel = m_notebook->FindPage(GetParent());
-  if (sel != wxNOT_FOUND) {
-    m_notebook->SetPageText(sel, _("Terminal"));
-  }
+  SetTabText(_("Terminal"));
 }

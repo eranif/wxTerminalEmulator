@@ -171,6 +171,11 @@ public:
   void OnCloseTab(wxCommandEvent &event);
   // Close the window when its last tab was closed, like other tabbed apps.
   void CloseIfNoTabs();
+  // Hide the bar of the tabs when there is only one tab.
+  void HideOrShowTabBarIfNeeded();
+  // With the bar hidden, the window title is the text of the only tab.
+  // A title given with --title is kept.
+  void UpdateWindowTitle();
   // Show the modeless tab list in most-recently-used order (Ctrl-Tab).
   // Returns false if there is nothing to switch to (fewer than 2 tabs).
   bool ShowTabSwitcher(bool backwards);
@@ -236,6 +241,9 @@ public:
 
 private:
   TabBook *m_notebook{nullptr};
+  // The window title when there are several tabs.
+  wxString m_appTitle;
+  bool m_hasCliTitle{false};
   wxTerminalTheme m_tabTheme;
   wxString m_tabOutlineColour;
   // The tabs in most-recently-used order.

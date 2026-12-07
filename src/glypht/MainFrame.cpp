@@ -185,8 +185,10 @@ MyFrame::MyFrame(const wxCmdLineParser &parser,
   wxString title;
   parser.Found("title", &title);
 
+  m_appTitle = GetTitle();
   if (!title.empty()) {
     SetLabel(title);
+    m_hasCliTitle = true;
   }
 
   wxString command;
@@ -259,10 +261,11 @@ MyFrame::MyFrame(const wxCmdLineParser &parser,
         UpdateAppSelectionStatus();
       });
   // A tab closed with its close button (DeletePage() sends no event; its
-  // callers call CloseIfNoTabs() themselves).
+  // callers call HideOrShowTabBarIfNeeded() and CloseIfNoTabs() themselves).
   m_notebook->Bind(wxEVT_AUINOTEBOOK_PAGE_CLOSED,
                    [this](wxAuiNotebookEvent &event) {
                      event.Skip();
+                     HideOrShowTabBarIfNeeded();
                      CloseIfNoTabs();
                    });
   // The notebook shows no menu: the application builds it.
@@ -579,11 +582,10 @@ void MyFrame::AppendTabBarItems(wxMenu &menu) {
 #if wxCHECK_VERSION(3, 3, 0)
   // The height of the tabs is a setting of the tab art (wxWidgets 3.3).
   auto *size = new wxMenu;
-  for (const auto &[value, label] :
-       {std::pair{TabSize::Tiny, _("Tiny")},
-        std::pair{TabSize::Small, _("Small")},
-        std::pair{TabSize::Medium, _("Medium")},
-        std::pair{TabSize::Tall, _("Tall")}}) {
+  for (const auto &[value, label] : {std::pair{TabSize::Tiny, _("Tiny")},
+                                     std::pair{TabSize::Small, _("Small")},
+                                     std::pair{TabSize::Medium, _("Medium")},
+                                     std::pair{TabSize::Tall, _("Tall")}}) {
     wxMenuItem *item = size->AppendRadioItem(wxID_ANY, label);
     item->Check(m_config.GetTabSize() == value);
     size->Bind(
@@ -610,8 +612,8 @@ int MyFrame::FilterEvent(wxEvent &event) {
   if (!tabCtrl || tabCtrl->GetParent() != m_notebook) {
     return Event_Skip;
   }
-  const wxPoint pos = tabCtrl->ClientToScreen(
-      static_cast<wxMouseEvent &>(event).GetPosition());
+  const wxPoint pos =
+      tabCtrl->ClientToScreen(static_cast<wxMouseEvent &>(event).GetPosition());
   if (m_notebook->HitTest(m_notebook->ScreenToClient(pos)) != wxNOT_FOUND) {
     // On a tab: wxEVT_AUINOTEBOOK_TAB_RIGHT_UP shows the menu of the tab.
     return Event_Skip;
@@ -818,7 +820,30 @@ void MyFrame::OnCloseTab(wxCommandEvent &event) {
     return;
   }
   m_notebook->DeletePage(static_cast<size_t>(currentTabIndex));
+  HideOrShowTabBarIfNeeded();
   CloseIfNoTabs();
+}
+
+void MyFrame::HideOrShowTabBarIfNeeded() {
+  if (m_notebook == nullptr || IsBeingDeleted()) {
+    return;
+  }
+  // No page at all: the window is about to close, so the bar stays hidden.
+  m_notebook->SetTabCtrlHeight(m_notebook->GetPageCount() <= 1 ? 0 : -1);
+  m_notebook->Refresh();
+  UpdateWindowTitle();
+}
+
+void MyFrame::UpdateWindowTitle() {
+  if (m_notebook == nullptr || m_hasCliTitle) {
+    return;
+  }
+  const wxString title = m_notebook->GetPageCount() == 1
+                             ? m_notebook->GetPageText(0)
+                             : m_appTitle;
+  if (GetTitle() != title) {
+    SetTitle(title);
+  }
 }
 
 void MyFrame::CloseIfNoTabs() {
@@ -927,6 +952,8 @@ MyTerminal *MyFrame::CreateTerminalPage(const TerminalPageConfig &config,
   MyTerminal *terminal = panel->GetTerminal();
   m_notebook->AddPage(panel, m_config.GetNewTabTitle(), selectIt);
   m_tabMru.AddPage(panel, selectIt);
+  // Now, so the terminal starts with its final size.
+  HideOrShowTabBarIfNeeded();
   ApplyThemeToTab(terminal);
   m_config.SetSafeDrawingEnabled(m_config.IsSafeDrawingEnabled() ||
                                  wxTerminalViewCtrl::IsOpenGLEnabled());
@@ -950,6 +977,7 @@ MyTerminal *MyFrame::CreateTerminalPage(const TerminalPageConfig &config,
   terminal->Bind(wxEVT_TERMINAL_TEXT_LINK, &MyFrame::OnTerminalLink, this);
   terminal->Bind(wxEVT_TERMINAL_BELL, &MyFrame::OnBell, this);
   terminal->Bind(wxEVT_TERMINAL_CWD_CHANGED, &MyFrame::OnCwdChanged, this);
+  terminal->SetTabTextCallback([this] { UpdateWindowTitle(); });
   terminal->SetProgressCallback([this](MyTerminal *source) {
     // Tabs in the background must not change the active tab's bar.
     if (source == GetActiveTerminalView()) {
@@ -1225,6 +1253,7 @@ void MyFrame::OnTerminated(wxTerminalEvent &event) {
       tabIndex < static_cast<int>(m_notebook->GetPageCount())) {
     m_notebook->DeletePage(static_cast<size_t>(tabIndex));
   }
+  HideOrShowTabBarIfNeeded();
   CloseIfNoTabs();
 }
 
@@ -1377,20 +1406,26 @@ void MyFrame::OnBell(wxTerminalEvent &event) {
     return;
   }
 
-  int sel = m_notebook->FindPage(view);
+  // The page of the notebook is the panel around the terminal.
+  wxWindow *page = view->GetParent();
+  int sel = m_notebook->FindPage(page);
   if (sel == wxNOT_FOUND) {
     return;
   }
 
-  wxString page_title = m_notebook->GetPageText(sel);
-  m_notebook->SetPageText(sel, page_title + wxT(" \U0001F514 "));
-  auto restore_title = [view, page_title, this]() {
+  const wxString page_title = m_notebook->GetPageText(sel);
+  const wxString bell_title = page_title + wxT(" \U0001F514 ");
+  m_notebook->SetPageText(sel, bell_title);
+  UpdateWindowTitle();
+  // `page` is only compared: the tab may be closed by then.
+  auto restore_title = [page, page_title, bell_title, this]() {
     m_bellCallbackInstalled = false;
-    int where = m_notebook->FindPage(view);
-    if (where == wxNOT_FOUND) {
-      return true;
+    int where = m_notebook->FindPage(page);
+    // Keep a title the program has set in the meantime.
+    if (where != wxNOT_FOUND && m_notebook->GetPageText(where) == bell_title) {
+      m_notebook->SetPageText(where, page_title);
+      UpdateWindowTitle();
     }
-    m_notebook->SetPageText(where, page_title);
     return true;
   };
   m_bellCallbackInstalled = true;
